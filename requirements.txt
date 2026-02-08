@@ -1,0 +1,19 @@
+# PySpaceDyn Core Dependencies
+
+# Numerical Computing
+numpy>=1.21.0
+scipy>=1.7.0
+
+# Physics Engine
+mujoco>=3.0.0
+mujoco-python-viewer>=0.1.0
+
+# Machine Learning / Reinforcement Learning
+gymnasium>=0.29.0
+
+# Visualization
+matplotlib>=3.4.0
+
+# Utilities
+pyyaml>=6.0
+h5py>=3.6.0
