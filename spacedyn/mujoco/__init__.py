@@ -11,18 +11,23 @@ Main components:
     - Actuators: Actuator models (ReactionWheel, Thruster, MagneticTorquer)
 """
 
-from .builder import MujocoModelBuilder
+from .builder import MujocoModelBuilder, create_mujoco_model_from_parameters
 from .simulator import MujocoSimulator
-from .sensors import Gyroscope, StarSensor, Accelerometer
-from .actuators import ReactionWheel, Thruster, MagneticTorquer
+from .sensors import Gyroscope, StarSensor, Accelerometer, Magnetometer
+from .actuators import (
+    ReactionWheel, Thruster, MagneticTorquer, ControlMomentGyroscope
+)
 
 __all__ = [
     'MujocoModelBuilder',
+    'create_mujoco_model_from_parameters',
     'MujocoSimulator',
     'Gyroscope',
     'StarSensor',
     'Accelerometer',
+    'Magnetometer',
     'ReactionWheel',
     'Thruster',
     'MagneticTorquer',
+    'ControlMomentGyroscope',
 ]

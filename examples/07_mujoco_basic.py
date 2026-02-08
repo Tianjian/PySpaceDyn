@@ -142,22 +142,32 @@ def plot_results(times, joint_positions, joint_velocities,
     fig.suptitle('MuJoCo Basic Simulation Results', fontsize=16)
     
     # Joint angles
-    axes[0, 0].plot(times, joint_positions[:, 0], label='Joint 1')
-    axes[0, 0].plot(times, joint_positions[:, 1], label='Joint 2')
-    axes[0, 0].set_xlabel('Time (s)')
-    axes[0, 0].set_ylabel('Joint Angle (rad)')
-    axes[0, 0].set_title('Joint Positions')
-    axes[0, 0].legend()
-    axes[0, 0].grid(True)
+    if len(joint_positions) > 0 and joint_positions.shape[1] >= 1:
+        axes[0, 0].plot(times, joint_positions[:, 0], label='Joint 1')
+        if joint_positions.shape[1] >= 2:
+            axes[0, 0].plot(times, joint_positions[:, 1], label='Joint 2')
+        axes[0, 0].set_xlabel('Time (s)')
+        axes[0, 0].set_ylabel('Joint Angle (rad)')
+        axes[0, 0].set_title('Joint Positions')
+        axes[0, 0].legend()
+        axes[0, 0].grid(True)
+    else:
+        axes[0, 0].text(0.5, 0.5, 'No joints', ha='center', va='center', transform=axes[0, 0].transAxes)
+        axes[0, 0].set_title('Joint Positions')
     
     # Joint velocities
-    axes[0, 1].plot(times, joint_velocities[:, 0], label='Joint 1')
-    axes[0, 1].plot(times, joint_velocities[:, 1], label='Joint 2')
-    axes[0, 1].set_xlabel('Time (s)')
-    axes[0, 1].set_ylabel('Joint Velocity (rad/s)')
-    axes[0, 1].set_title('Joint Velocities')
-    axes[0, 1].legend()
-    axes[0, 1].grid(True)
+    if len(joint_velocities) > 0 and joint_velocities.shape[1] >= 1:
+        axes[0, 1].plot(times, joint_velocities[:, 0], label='Joint 1')
+        if joint_velocities.shape[1] >= 2:
+            axes[0, 1].plot(times, joint_velocities[:, 1], label='Joint 2')
+        axes[0, 1].set_xlabel('Time (s)')
+        axes[0, 1].set_ylabel('Joint Velocity (rad/s)')
+        axes[0, 1].set_title('Joint Velocities')
+        axes[0, 1].legend()
+        axes[0, 1].grid(True)
+    else:
+        axes[0, 1].text(0.5, 0.5, 'No joints', ha='center', va='center', transform=axes[0, 1].transAxes)
+        axes[0, 1].set_title('Joint Velocities')
     
     # Base position
     axes[0, 2].plot(times, base_positions[:, 0], label='X')
@@ -181,18 +191,26 @@ def plot_results(times, joint_positions, joint_velocities,
     axes[1, 0].grid(True)
     
     # Phase portrait for joint 1
-    axes[1, 1].plot(joint_positions[:, 0], joint_velocities[:, 0])
-    axes[1, 1].set_xlabel('Joint 1 Position (rad)')
-    axes[1, 1].set_ylabel('Joint 1 Velocity (rad/s)')
-    axes[1, 1].set_title('Phase Portrait - Joint 1')
-    axes[1, 1].grid(True)
+    if len(joint_positions) > 0 and joint_positions.shape[1] >= 1:
+        axes[1, 1].plot(joint_positions[:, 0], joint_velocities[:, 0])
+        axes[1, 1].set_xlabel('Joint 1 Position (rad)')
+        axes[1, 1].set_ylabel('Joint 1 Velocity (rad/s)')
+        axes[1, 1].set_title('Phase Portrait - Joint 1')
+        axes[1, 1].grid(True)
+    else:
+        axes[1, 1].text(0.5, 0.5, 'No joints', ha='center', va='center', transform=axes[1, 1].transAxes)
+        axes[1, 1].set_title('Phase Portrait - Joint 1')
     
     # Phase portrait for joint 2
-    axes[1, 2].plot(joint_positions[:, 1], joint_velocities[:, 1])
-    axes[1, 2].set_xlabel('Joint 2 Position (rad)')
-    axes[1, 2].set_ylabel('Joint 2 Velocity (rad/s)')
-    axes[1, 2].set_title('Phase Portrait - Joint 2')
-    axes[1, 2].grid(True)
+    if len(joint_positions) > 0 and joint_positions.shape[1] >= 2:
+        axes[1, 2].plot(joint_positions[:, 1], joint_velocities[:, 1])
+        axes[1, 2].set_xlabel('Joint 2 Position (rad)')
+        axes[1, 2].set_ylabel('Joint 2 Velocity (rad/s)')
+        axes[1, 2].set_title('Phase Portrait - Joint 2')
+        axes[1, 2].grid(True)
+    else:
+        axes[1, 2].text(0.5, 0.5, 'No joints', ha='center', va='center', transform=axes[1, 2].transAxes)
+        axes[1, 2].set_title('Phase Portrait - Joint 2')
     
     plt.tight_layout()
     plt.savefig('/home/toby/Code/PySpaceDyn/examples/example_07_mujoco_basic.png', dpi=150)

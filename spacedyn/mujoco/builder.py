@@ -103,8 +103,7 @@ class MujocoModelBuilder:
     def _add_options(self):
         """Add simulation options."""
         self.xml_parts.append('  <option>')
-        self.xml_parts.append('    <flag timestep="0" density="0"/>')
-        self.xml_parts.append('    <flag gravity="0" />')  # Space environment, no gravity
+        self.xml_parts.append('    <flag gravity="disable" />')  # Space environment, no gravity
         self.xml_parts.append('  </option>')
     
     def _add_assets(self):
@@ -145,18 +144,18 @@ class MujocoModelBuilder:
         self.xml_parts.append('      <freejoint/>')
         
         # Add base geometry
-        if lp.base_mass > 0:
+        if lp.base_params.mass > 0:
             self.xml_parts.append(
                 f'      <geom name="base_geom" type="box" '
-                f'size="{0.1} {0.1} {0.1}" mass="{lp.base_mass}" '
+                f'size="{0.1} {0.1} {0.1}" mass="{lp.base_params.mass}" '
                 f'material="body_mat"/>'
             )
         
         # Add reference frames for links
         for i in range(lp.num_links):
             self.xml_parts.append(
-                f'      <body name="link{i}_parent" pos="{lp.link_params[i].position[0]} '
-                f'{lp.link_params[i].position[1]} {lp.link_params[i].position[2]}">'
+                f'      <body name="link{i}_parent" pos="{lp.link_params[i].center_of_mass[0]} '
+                f'{lp.link_params[i].center_of_mass[1]} {lp.link_params[i].center_of_mass[2]}">'
             )
             self.xml_parts.append(f'      </body>')
         
@@ -165,42 +164,27 @@ class MujocoModelBuilder:
     def _add_link_body(self, link_idx: int):
         """Add a link body to the model."""
         lp = self.model_params
-        link = lp.link_params[link_idx]
-        
-        # Skip if this link is already added in base
-        if link_idx < lp.num_links and link.joint_type != 'fixed':
-            # Add joint
-            if link.joint_type == 'revolute':
-                self.xml_parts.append(
-                    f'      <joint name="joint_{link_idx}" type="hinge" '
-                    f'axis="{link.joint_axis[0]} {link.joint_axis[1]} {link.joint_axis[2]}" '
-                    f'range="{link.joint_limits[0]} {link.joint_limits[1]}"/>'
-                )
-            elif link.joint_type == 'prismatic':
-                self.xml_parts.append(
-                    f'      <joint name="joint_{link_idx}" type="slide" '
-                    f'axis="{link.joint_axis[0]} {link.joint_axis[1]} {link.joint_axis[2]}"/>'
-                )
+        if link_idx >= len(lp.joint_params):
+            return
             
-            # Add geometry
-            if link.geometry_type == 'box':
-                size_str = ' '.join([str(s/2) for s in link.geometry_size])
+        joint = lp.joint_params[link_idx]
+        link = lp.link_params[link_idx] if link_idx < len(lp.link_params) else None
+        
+        # Skip if joint is fixed
+        if joint.joint_type != 'R':  # 'R' is revolute, non-revolute joints are different
+            # Add joint
+            self.xml_parts.append(
+                f'      <joint name="joint_{link_idx}" type="hinge" '
+                f'axis="{joint.axis[0]} {joint.axis[1]} {joint.axis[2]}" '
+                f'range="{joint.limits[0]} {joint.limits[1]}"/>'
+            )
+            
+            # Add simple geometry (cube for demonstration)
+            if link is not None:
+                size = link.length / 2
                 self.xml_parts.append(
                     f'      <geom name="link_{link_idx}_geom" type="box" '
-                    f'size="{size_str}" mass="{link.mass}" material="link_mat"/>'
-                )
-            elif link.geometry_type == 'cylinder':
-                radius = link.geometry_size[0]
-                height = link.geometry_size[1]
-                self.xml_parts.append(
-                    f'      <geom name="link_{link_idx}_geom" type="cylinder" '
-                    f'size="{radius} {height/2}" mass="{link.mass}" material="link_mat"/>'
-                )
-            elif link.geometry_type == 'sphere':
-                radius = link.geometry_size[0]
-                self.xml_parts.append(
-                    f'      <geom name="link_{link_idx}_geom" type="sphere" '
-                    f'size="{radius}" mass="{link.mass}" material="link_mat"/>'
+                    f'size="{size} {size} {size}" mass="{link.mass}" material="link_mat"/>'
                 )
     
     def _close_mujoco(self):
