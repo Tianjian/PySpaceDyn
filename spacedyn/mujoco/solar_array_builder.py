@@ -1,0 +1,827 @@
+"""MuJoCo model builder for solar array satellites."""
+
+import numpy as np
+from typing import Optional, TYPE_CHECKING
+
+try:
+    import mujoco
+    MUJOCO_AVAILABLE = True
+except ImportError:
+    MUJOCO_AVAILABLE = False
+    if TYPE_CHECKING:
+        import mujoco
+
+from ..models.solar_array_satellite import (
+    SolarWingConfig,
+    ManipulatorConfig,
+    SolarArraySatellite
+)
+from .builder import MujocoModelBuilder
+
+
+class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
+    """Extended MuJoCo builder for satellites with solar arrays."""
+    
+    def __init__(self, model_params):
+        """
+        Initialize builder with solar array satellite model.
+
+        Args:
+            model_params: ModelParameters (should have solar_wings attribute)
+        """
+        super().__init__(model_params)
+        self.satellite_config = getattr(model_params, 'solar_wings', [])
+        self.manipulator_config = getattr(model_params, 'manipulator_config', None)
+        self.initial_joint_positions = {}
+    
+    def _add_base_body(self):
+        """Add the floating base body with 16U CubeSat dimensions and coordinate axes."""
+        lp = self.model_params
+
+        self.xml_parts.append('    <body name="base" pos="0 0 0">')
+
+        # Add free joint for 6-DOF floating base
+        self.xml_parts.append('      <freejoint/>')
+
+        # Add base geometry - 16U CubeSat: 10cm x 20cm x 40cm
+        # Size is half-extents
+        if lp.base_params.mass > 0:
+            half_x = 0.05  # 10cm / 2
+            half_y = 0.10  # 20cm / 2
+            half_z = 0.20  # 40cm / 2
+            self.xml_parts.append(
+                f'      <geom name="base_geom" type="box" '
+                f'size="{half_x} {half_y} {half_z}" mass="{lp.base_params.mass}" '
+                f'material="body_mat"/>'
+            )
+
+        # Add coordinate axes visualization on the body using box geoms
+        # X axis (red) - points along body's +X direction
+        self.xml_parts.append('      <body name="x_axis_body" pos="0.06 0 0">')
+        self.xml_parts.append('        <geom name="base_x_axis" type="box" size="0.08 0.005 0.005" pos="0.04 0 0" rgba="1 0 0 1"/>')
+        self.xml_parts.append('      </body>')
+
+        # Y axis (green) - points along body's +Y direction
+        self.xml_parts.append('      <body name="y_axis_body" pos="0 0.11 0">')
+        self.xml_parts.append('        <geom name="base_y_axis" type="box" size="0.005 0.08 0.005" pos="0 0.04 0" rgba="0 1 0 1"/>')
+        self.xml_parts.append('      </body>')
+
+        # Z axis (blue) - points along body's +Z direction
+        self.xml_parts.append('      <body name="z_axis_body" pos="0 0 0.21">')
+        self.xml_parts.append('        <geom name="base_z_axis" type="box" size="0.005 0.005 0.08" pos="0 0 0.04" rgba="0 0 1 1"/>')
+        self.xml_parts.append('      </body>')
+
+        # Add reference frames for links
+        for i in range(lp.num_links):
+            self.xml_parts.append(
+                f'      <body name="link{i}_parent" pos="{lp.link_params[i].center_of_mass[0]} '
+                f'{lp.link_params[i].center_of_mass[1]} {lp.link_params[i].center_of_mass[2]}">'
+            )
+            self.xml_parts.append(f'      </body>')
+
+        self.xml_parts.append('    </body>')
+    
+    def _add_world(self):
+        """Add world body with solar wings."""
+        # We'll override the default _add_world to properly nest solar wings
+        self.xml_parts.append('  <worldbody>')
+
+        # Add lighting for better visibility
+        self._add_lighting()
+
+        # Add base body (floating base)
+        self._add_base_body()
+
+        # Add solar wings as children of base body
+        # We need to insert wings before closing the base body tag
+        if self.xml_parts and self.xml_parts[-1] == '    </body>':
+            self.xml_parts.pop()
+
+        # Add solar wings
+        for i, wing in enumerate(self.satellite_config):
+            self._add_solar_wing(wing, i)
+
+        # Close base body
+        self.xml_parts.append('    </body>')
+
+        # Add manipulator links (if any)
+        for i in range(self.model_params.num_links):
+            self._add_link_body(i)
+
+        # Close worldbody
+        self.xml_parts.append('  </worldbody>')
+
+    def _add_lighting(self):
+        """Add light sources to the scene."""
+        # Headlight (attached to camera)
+        self.xml_parts.append('    <light directional="false" diffuse="1.0 1.0 1.0" specular="0.4 0.4 0.4" pos="0 0 5"/>')
+
+        # Ambient light
+        self.xml_parts.append('    <light directional="false" diffuse="0.3 0.3 0.3" specular="0 0 0" pos="-2 2 3"/>')
+
+        # Directional light (sun-like)
+        self.xml_parts.append('    <light directional="true" diffuse="0.8 0.8 0.8" specular="0.5 0.5 0.5" dir="1 0 -0.5" castshadow="true"/>')
+
+    def _build_xml(self) -> str:
+        """Build complete MuJoCo XML string."""
+        self.xml_parts = []
+
+        # XML header
+        self._add_header()
+
+        # Compiler options
+        self._add_compiler()
+
+        # Options
+        self._add_options()
+
+        # Assets (materials, textures)
+        self._add_assets()
+
+        # Default settings
+        self._add_defaults()
+
+        # World body
+        self._add_world()
+
+        # Actuator (for wing deployment)
+        self._add_actuators()
+
+        # Store initial joint positions
+        self._store_initial_joint_positions()
+
+        # Close tag
+        self._close_mujoco()
+
+        return '\n'.join(self.xml_parts)
+
+    def _add_actuators(self):
+        """Add actuators for solar wing control."""
+        # Only add actuators if there are solar wings
+        if not self.satellite_config:
+            return
+
+        self.xml_parts.append('  <actuator>')
+
+        # Deployment actuators using motor type
+        for i, wing in enumerate(self.satellite_config):
+            wing_name = f"solar_wing_{wing.axis}_{i}"
+            actuator_name = f"{wing_name}_deployment_act"
+            joint_name = f"{wing_name}_deployment"
+            self.xml_parts.append(f'    <motor name="{actuator_name}" gear="{wing.hinge_stiffness}" ctrllimited="true" ctrlrange="-{wing.hinge_stiffness} {wing.hinge_stiffness}" joint="{joint_name}" />')
+
+            # Add actuators for inter-panel hinges (for rigid wings)
+            if not wing.is_flexible:
+                for panel_idx in range(1, wing.num_panels):
+                    hinge_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}"
+                    actuator_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}_act"
+                    self.xml_parts.append(f'    <motor name="{actuator_name}" gear="{wing.hinge_stiffness}" ctrllimited="true" ctrlrange="-{wing.hinge_stiffness} {wing.hinge_stiffness}" joint="{hinge_name}" />')
+
+        self.xml_parts.append('  </actuator>')
+
+    def _store_initial_joint_positions(self):
+        """Store initial joint positions for deployed state."""
+        initial_qpos = {}
+
+        # Set initial joint positions for deployed state
+        for i, wing in enumerate(self.satellite_config):
+            wing_name = f"solar_wing_{wing.axis}_{i}"
+
+            # Deployment joint starts at deployed position (π/2 = 90 degrees)
+            initial_qpos[f"{wing_name}_deployment"] = np.pi / 2
+
+            # Inter-panel hinges start at 0 (fully extended)
+            if not wing.is_flexible:
+                for panel_idx in range(1, wing.num_panels):
+                    hinge_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}"
+                    initial_qpos[hinge_name] = 0.0  # 0 = extended
+
+        # Store for later use in setting initial positions
+        self.initial_joint_positions = initial_qpos
+    
+    def _add_solar_wing(self, wing_config: SolarWingConfig, index: int):
+        """
+        Add a single solar wing to the model.
+
+        Args:
+            wing_config: Solar wing configuration
+            index: Wing index for naming
+        """
+        wing_name = f"solar_wing_{wing_config.axis}_{index}"
+
+        self.xml_parts.append(f'    <!-- Solar Wing ({wing_config.axis}) -->')
+
+        # Deployment hinge at the 40cm long edge (Z-axis)
+        # Wing body is positioned at the body surface
+        self.xml_parts.append(f'    <body name="{wing_name}" pos="{wing_config.position[0]} {wing_config.position[1]} {wing_config.position[2]}">')
+
+        # Determine direction for panel extension
+        wing_direction = -1 if wing_config.axis == "left" else 1
+
+        # Deployment joint - wings rotate around Z axis (along the 40cm body edge)
+        # The 40cm edge runs along Z, so hinge axis is (0, 0, 1)
+        # Joint position is at the wing body origin (no pos specified = origin)
+        # This is where Panel0's near edge will connect
+        axis_str = "0 0 1"
+        self.xml_parts.append(f'      <joint name="{wing_name}_deployment" type="hinge" axis="{axis_str}" limited="true" range="{wing_config.deployment_angle} {wing_config.max_deployment_angle}" damping="{wing_config.hinge_damping}" />')
+
+        # Add panel geometry
+        if wing_config.is_flexible:
+            self._add_flexible_solar_panels(wing_config, wing_name)
+        else:
+            self._add_rigid_solar_panel(wing_config, wing_name)
+
+        self.xml_parts.append('    </body>')
+    
+    def _add_flexible_solar_panels(
+        self,
+        wing_config: SolarWingConfig,
+        wing_name: str
+    ):
+        """
+        Add flexible solar wing using multi-body discretization.
+
+        Each panel is divided into segments connected by spring-damper joints.
+
+        Args:
+            wing_config: Solar wing configuration
+            wing_name: Name of the wing body
+        """
+        # Determine extension direction
+        wing_direction = -1 if wing_config.axis == "left" else 1
+
+        segments_per_panel = 5
+        segment_length = wing_config.panel_length / segments_per_panel
+
+        for panel_idx in range(wing_config.num_panels):
+            panel_offset = panel_idx * wing_config.panel_length
+
+            for seg_idx in range(segments_per_panel):
+                seg_offset = seg_idx * segment_length
+                total_offset = panel_offset + seg_offset
+
+                # Position along X direction (outward from body)
+                x_pos = wing_direction * (total_offset + segment_length / 2)
+                y_pos = 0
+                z_pos = 0
+
+                segment_name = f"{wing_name}_panel{panel_idx}_seg{seg_idx}"
+
+                # Mass per segment
+                segment_mass = wing_config.panel_length * wing_config.panel_width * 3.0 / segments_per_panel
+
+                # Geometry: size=(half_length, half_width, half_thickness)
+                # Panel extends in X (length), Y (width), Z (thickness)
+                self.xml_parts.append(f'      <body name="{segment_name}" pos="{x_pos} {y_pos} {z_pos}">')
+                self.xml_parts.append(f'        <geom name="{segment_name}_geom" type="box" size="{segment_length/2} {wing_config.panel_width/2} {wing_config.panel_thickness/2}" mass="{segment_mass}" material="solar_mat" />')
+
+                # Flexible joint (spring-damper via actuator)
+                if seg_idx > 0 or panel_idx > 0:
+                    # Connect to previous segment
+                    damping = 100.0   # Nm·s/rad
+                    self.xml_parts.append(f'        <joint name="{segment_name}_flex" type="hinge" axis="0 0 1" limited="true" range="-0.1 0.1" damping="{damping}" />')
+
+                self.xml_parts.append('      </body>')
+    
+    def _add_rigid_solar_panel(
+        self,
+        wing_config: SolarWingConfig,
+        wing_name: str
+    ):
+        """
+        Add rigid solar wing with hinged multi-panel structure.
+
+        Each panel is connected by hinges at the 40cm long edge (along Z axis).
+        The 20cm short edge (along Y axis) does NOT have hinges.
+
+        Panels are nested: Panel0 -> Panel1 -> Panel2 -> Panel3 (chain structure)
+        Each panel is a child of the previous panel.
+
+        Args:
+            wing_config: Solar wing configuration
+            wing_name: Name of the wing body
+        """
+        # Total mass distributed across panels
+        total_mass = wing_config.get_total_mass()
+        panel_mass = total_mass / wing_config.num_panels
+
+        # Panel dimensions: panel_length=40cm (long edge along Z), panel_width=20cm (short edge along X)
+        # Hinges are at the 40cm edges (Z-axis edges connect panels)
+        # Each panel:
+        #   X from -0.1 to +0.1 (20cm width - perpendicular to body when deployed)
+        #   Y from -0.01 to +0.01 (2cm thickness - thin dimension)
+        #   Z from -0.2 to +0.2 (40cm length - along hinge axis)
+        #
+        # Wing deployment is around Z axis (hinge along 40cm edge)
+        # Panels extend outward from body in X direction
+        # Left wing: extends toward -X, Right wing: extends toward +X
+
+        # Determine extension direction based on wing axis
+        # Left wing (at Z=-0.2): panels extend toward -X, Right wing (at Z=+0.2): panels extend toward +X
+        wing_direction = -1 if wing_config.axis == "left" else 1
+
+        # Build nested structure: Panel0 is child of wing, Panel1 is child of Panel0, etc.
+        for panel_idx in range(wing_config.num_panels):
+            panel_name = f"{wing_name}_panel{panel_idx}"
+
+            # Position relative to parent body
+            # Panel geom extends:
+            #   X: ±0.1 (20cm width - perpendicular to body when deployed)
+            #   Y: ±0.01 (2cm thickness - thin dimension)
+            #   Z: ±0.2 (40cm length - along hinge axis)
+            # Panels deploy in X direction, hinge along Z axis
+            if panel_idx == 0:
+                # Panel0: parent is the wing body
+                # Panel0's near edge at X=-0.1 should be at the deployment hinge (X=0 in wing body)
+                # So Panel0 center should be at X = wing_direction * 0.1
+                x_pos = wing_direction * wing_config.panel_width / 2  # X = ±0.1
+                y_pos = 0
+                z_pos = 0
+            else:
+                # Panel1-3: parent is the previous panel
+                # Parent's far edge is at X = wing_direction * 0.2 from parent's center (0.1 to edge + 0.1 width)
+                # This panel's near edge should connect to parent's far edge
+                # So position this panel at wing_direction * 0.2
+                x_pos = wing_direction * wing_config.panel_width  # X = ±0.2
+                y_pos = 0
+                z_pos = 0
+
+            # Determine indentation based on nesting depth
+            indent = '      ' + '  ' * panel_idx
+            self.xml_parts.append(f'{indent}<body name="{panel_name}" pos="{x_pos} {y_pos} {z_pos}">')
+
+            # Add hinge joint (except for Panel0 which uses deployment joint from parent)
+            if panel_idx > 0:
+                hinge_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}"
+                # Hinge is along the panel length (Z axis, 40cm edge, which matches the deployment hinge axis)
+                # Hinge position: at the NEAR edge of THIS panel (where it connects to parent)
+                # This panel's near edge is at X = -wing_direction * 0.1 (relative to panel center)
+                hinge_x_pos = -wing_direction * wing_config.panel_width / 2  # Near edge at ±0.1m
+                fold_range = np.pi / 2  # 90 degrees is enough for folding
+                self.xml_parts.append(
+                    f'{indent}  <joint name="{hinge_name}" type="hinge" pos="{hinge_x_pos} 0 0" axis="0 0 1" '
+                    f'limited="true" range="-{fold_range} {fold_range}" '
+                    f'damping="{wing_config.hinge_damping}" />'
+                )
+
+            # Panel geometry: size=(width/2, thickness/2, length/2)
+            # X: 20cm (width - perpendicular to body when deployed)
+            # Y: 2cm (thickness - thin dimension)
+            # Z: 40cm (length - along hinge axis)
+            # Use purple for right wing, blue for left wing
+            if wing_config.axis == "right":
+                # Purple color
+                rgba = "0.5 0.0 1.0 1"
+            else:
+                # Blue color
+                rgba = "0.0 0.8 1.0 1"
+
+            self.xml_parts.append(
+                f'{indent}  <geom name="{panel_name}_geom" type="box" '
+                f'size="{wing_config.panel_width/2} {wing_config.panel_thickness/2} {wing_config.panel_length/2}" '
+                f'mass="{panel_mass}" material="solar_mat" rgba="{rgba}" />'
+            )
+
+        # Close all panel bodies in reverse order
+        for panel_idx in range(wing_config.num_panels - 1, -1, -1):
+            indent = '      ' + '  ' * panel_idx
+            self.xml_parts.append(f'{indent}</body>')
+    
+    def _add_assets(self):
+        """Add materials and textures for solar arrays."""
+        # We need to add to the existing <asset> section
+        # Since parent closes </asset>, we need to modify the approach
+        # Override entirely
+        self.xml_parts.append('  <asset>')
+        self.xml_parts.append('    <material name="body_mat" rgba="1.0 0.84 0.0 1"/>')  # 金黄色
+        self.xml_parts.append('    <material name="link_mat" rgba="0.6 0.6 0.6 1"/>')
+        self.xml_parts.append('    <material name="joint_mat" rgba="0.8 0.3 0.3 1"/>')
+        # Solar cell texture
+        self.xml_parts.append('    <texture name="solar_cell" type="2d" builtin="checker" width="64" height="64" rgb1="0.2 0.2 0.2" rgb2="0.1 0.1 0.1" />')
+        self.xml_parts.append('    <material name="solar_mat" texture="solar_cell" texrepeat="20 8" rgba="0.0 0.8 1.0 1" />')  # 亮蓝色 (left wing)
+        self.xml_parts.append('    <material name="solar_mat_purple" texture="solar_cell" texrepeat="20 8" rgba="0.5 0.0 1.0 1" />')  # 紫色 (right wing)
+        self.xml_parts.append('  </asset>')
+
+    def _add_defaults(self):
+        """Add default settings for solar arrays."""
+        super()._add_defaults()
+
+        # No additional defaults needed for now
+    
+    def add_solar_power_sensor(
+        self,
+        wing_name: str,
+        wing_config: SolarWingConfig
+    ):
+        """
+        Add sensor to measure solar power generation.
+        
+        Args:
+            wing_name: Name of the wing
+            wing_config: Solar wing configuration
+        """
+        # This is simulated in Python, not in MuJoCo
+        # MuJoCo provides the pose, we compute power externally
+        pass
+    
+    def get_deployment_joint_name(self, wing_axis: str) -> str:
+        """Get the name of the deployment joint for a wing."""
+        return f"solar_wing_{wing_axis}_0_deployment"
+
+
+class OrbitalRobotSimulator:
+    """Coupled orbital-attitude-manipulator simulator."""
+    
+    def __init__(
+        self,
+        model,
+        data,
+        orbit_config=None,
+        satellite: SolarArraySatellite = None
+    ):
+        """
+        Initialize coupled simulator.
+
+        Args:
+            model: MuJoCo MjModel instance
+            data: MuJoCo MjData instance
+            orbit_config: Optional orbital elements
+            satellite: SolarArraySatellite instance
+        """
+        if not MUJOCO_AVAILABLE:
+            raise ImportError(
+                "MuJoCo is not installed. Install it with: pip install mujoco"
+            )
+
+        from .simulator import MujocoSimulator
+        from ..orbital.orbital_dynamics import OrbitalDynamics
+        from ..orbital.attitude_dynamics import AttitudeDynamics, AttitudeState
+
+        # Initialize base MuJoCo simulator
+        self.base_sim = MujocoSimulator(model, data)
+
+        self.model = model
+        self.data = data
+        self.orbit_config = orbit_config
+        self.satellite = satellite
+
+        # Initialize orbital dynamics
+        self.orbital_dynamics = OrbitalDynamics()
+        self.attitude_dynamics = AttitudeDynamics()
+
+        # Orbital state [rx, ry, rz, vx, vy, vz] - default LEO orbit
+        if orbit_config is not None:
+            self.orbital_state = orbit_config.to_state_vector(0)
+        else:
+            # Default: 500 km circular orbit
+            r = OrbitalDynamics.R_EARTH + 500e3
+            v = np.sqrt(OrbitalDynamics.MU_EARTH / r)
+            self.orbital_state = np.array([r, 0, 0, 0, v, 0])
+
+        # Attitude state
+        self.attitude_state = AttitudeState(
+            q=np.array([1.0, 0.0, 0.0, 0.0]),  # Identity quaternion
+            omega=np.zeros(3)
+        )
+
+        # Time
+        self.time = 0.0
+
+        # Solar wing states
+        self.wing_states = {}
+        for wing in [satellite.left_wing, satellite.right_wing]:
+            if wing is not None:
+                self.wing_states[wing.axis] = {
+                    'angle': wing.deployment_angle,
+                    'velocity': 0.0,
+                    'locked': False,
+                    'vibration': np.zeros(5)  # 5 modal coordinates
+                }
+
+        # Sun direction (simplified: fixed in ECI)
+        self.sun_vector = np.array([1.0, 0.0, 0.0])
+
+        # Base reaction monitoring
+        self.base_reaction_history = []
+    
+    def step_coupled(
+        self,
+        dt: float,
+        arm_control: np.ndarray = None,
+        wing_control: np.ndarray = None
+    ):
+        """
+        Step coupled orbital-attitude-manipulator dynamics.
+
+        Args:
+            dt: Time step [s]
+            arm_control: Arm joint torques
+            wing_control: Wing deployment torques
+        """
+        # 1. Update orbital state (largest time scale)
+        self._update_orbital_dynamics(dt)
+
+        # 2. Compute environmental torques
+        external_torque = self._compute_environmental_torques()
+
+        # 3. Update attitude dynamics
+        self._update_attitude_dynamics(dt, external_torque)
+
+        # 4. Apply wing control
+        if wing_control is not None:
+            self._apply_wing_control(wing_control)
+
+        # 5. Step MuJoCo (arm + wing mechanics)
+        if arm_control is not None:
+            self.base_sim.step(arm_control)
+        else:
+            self.base_sim.step()
+
+        # 6. Update time
+        self.time = self.data.time
+
+        # 7. Update wing states from MuJoCo
+        self._update_wing_states()
+
+        # 8. Compute and store base reaction
+        base_reaction = self._compute_base_reaction()
+        self.base_reaction_history.append(base_reaction)
+        if len(self.base_reaction_history) > 1000:
+            self.base_reaction_history.pop(0)
+
+    def step(
+        self,
+        dt: float,
+        arm_control: np.ndarray = None,
+        wing_control: np.ndarray = None
+    ):
+        """
+        Step simulation (alias for step_coupled).
+
+        Args:
+            dt: Time step [s]
+            arm_control: Arm joint torques
+            wing_control: Wing deployment torques
+        """
+        self.step_coupled(dt, arm_control, wing_control)
+    
+    def _apply_wing_control(self, torques: np.ndarray):
+        """
+        Apply deployment torques to solar wings.
+
+        Args:
+            torques: Array of deployment torques [Nm]
+        """
+        # Apply to MuJoCo actuators
+        for i, (axis, torque) in enumerate(zip(self.wing_states.keys(), torques)):
+            joint_name = f"solar_wing_{axis}_0_deployment"
+            joint_idx = self.model.joint_names.index(joint_name)
+            self.data.ctrl[joint_idx] = torque
+
+    def _update_wing_states(self):
+        """Update solar wing states from MuJoCo."""
+        for axis, wing_state in self.wing_states.items():
+            joint_name = f"solar_wing_{axis}_0_deployment"
+            joint_idx = self.model.joint_names.index(joint_name)
+
+            # Get angle and velocity from MuJoCo
+            wing_state['angle'] = self.data.qpos[joint_idx]
+            wing_state['velocity'] = self.data.qvel[joint_idx]
+
+    def _update_orbital_dynamics(self, dt: float):
+        """
+        Update orbital state.
+
+        Args:
+            dt: Time step [s]
+        """
+        r = self.orbital_state[:3]
+        v = self.orbital_state[3:]
+
+        # Two-body acceleration
+        a = self.orbital_dynamics.two_body_acceleration(r)
+
+        # Simple Euler integration (can upgrade to RK4)
+        v_new = v + a * dt
+        r_new = r + v * dt
+
+        self.orbital_state = np.concatenate([r_new, v_new])
+
+    def _update_attitude_dynamics(self, dt: float, external_torque: np.ndarray):
+        """
+        Update attitude state.
+
+        Args:
+            dt: Time step [s]
+            external_torque: External torque vector [Nm]
+        """
+        if self.satellite is None:
+            return
+
+        # Get inertia tensor
+        I_body = self.satellite.body_params.inertia
+
+        # Propagate attitude dynamics
+        self.attitude_state = self.attitude_dynamics.propagate(
+            self.attitude_state, dt, I_body, external_torque
+        )
+
+    def _compute_environmental_torques(self) -> np.ndarray:
+        """
+        Compute environmental torques acting on the satellite.
+
+        Returns:
+            Torque vector [Nm]
+        """
+        if self.satellite is None:
+            return np.zeros(3)
+
+        # Gravity gradient torque
+        r_body = self.orbital_state[:3]
+        I_body = self.satellite.body_params.inertia
+        gg_torque = self.attitude_dynamics.gravity_gradient_torque(r_body, I_body)
+
+        # Solar radiation pressure torque (simplified)
+        srp_torque = self._compute_srp_torque()
+
+        return gg_torque + srp_torque
+
+    def _compute_srp_torque(self) -> np.ndarray:
+        """
+        Compute solar radiation pressure torque.
+
+        Returns:
+            Torque vector [Nm]
+        """
+        if self.satellite is None:
+            return np.zeros(3)
+
+        # SRP pressure at Earth orbit
+        P0 = 4.56e-6  # N/m^2
+
+        torque = np.zeros(3)
+
+        # Compute SRP torque for each wing
+        for wing in [self.satellite.left_wing, self.satellite.right_wing]:
+            if wing is not None:
+                # Wing area
+                area = wing.panel_length * wing.panel_width * wing.num_panels
+
+                # Simplified: force in sun direction
+                force_mag = P0 * area * (1 + wing.specular_reflectance - wing.diffuse_reflectance)
+                force = force_mag * self.sun_vector
+
+                # Torque = arm x force
+                arm = wing.position
+                torque += np.cross(arm, force)
+
+        return torque
+
+    def _compute_base_reaction(self) -> np.ndarray:
+        """
+        Compute base reaction torque from manipulator motion.
+
+        Returns:
+            Base torque [Nm]
+        """
+        # Get arm joint velocities
+        if self.satellite is None or self.satellite.manipulator is None:
+            return np.zeros(3)
+
+        # Simplified model: base reaction proportional to arm velocity change
+        dq = self.data.qvel[6:6+self.satellite.manipulator.num_joints]
+
+        # Reaction torque approximation (Jacobian-based)
+        # This is a simplified model; full implementation would compute J^T * M * ddq
+        reaction_torque = np.zeros(3)
+        reaction_torque[1] = np.sum(dq) * 0.1  # Pitch coupling
+
+        return reaction_torque
+    
+    def get_power_generation(self) -> float:
+        """
+        Compute total power generation.
+        
+        Returns:
+            Total power [W]
+        """
+        if self.satellite is None:
+            return 0.0
+        
+        # Get base orientation from MuJoCo
+        q = self.data.qpos[3:7]  # Quaternion
+        power = self.satellite.compute_power_generation(
+            self.sun_vector,
+            q,
+            {k: v['angle'] for k, v in self.wing_states.items()}
+        )
+        
+        return power
+    
+    def get_full_state(self) -> dict:
+        """
+        Get complete simulation state.
+
+        Returns:
+            Dictionary with orbital, attitude, wings, and robot states
+        """
+        base_state = self.base_sim.get_state()
+
+        # Compute orbital altitude
+        r = self.orbital_state[:3]
+        altitude = np.linalg.norm(r) - self.orbital_dynamics.R_EARTH
+
+        return {
+            'time': self.time,
+            'orbital': {
+                'position': self.orbital_state[:3],
+                'velocity': self.orbital_state[3:],
+                'altitude': altitude,
+            },
+            'attitude': {
+                'quaternion': self.attitude_state.q,
+                'angular_velocity': self.attitude_state.omega,
+            },
+            'solar_wings': self.wing_states,
+            'power': self.get_power_generation(),
+            'robot': base_state,
+            'base_reaction': self.base_reaction_history[-1] if self.base_reaction_history else np.zeros(3),
+        }
+
+    def get_orbital_elements(self):
+        """
+        Get current orbital elements.
+
+        Returns:
+            OrbitalElements object
+        """
+        from ..orbital.orbital_elements import OrbitalElements
+        return OrbitalElements.from_state_vector(self.orbital_state)
+
+    def reset(self):
+        """Reset simulation to initial state."""
+        self.time = 0.0
+        self.base_sim.reset()
+
+        # Reset wing states
+        for wing_state in self.wing_states.values():
+            wing_state['angle'] = 0.0
+            wing_state['velocity'] = 0.0
+            wing_state['locked'] = False
+            wing_state['vibration'] = np.zeros(5)
+
+        # Reset base reaction history
+        self.base_reaction_history = []
+
+
+def create_mujoco_model_from_satellite(
+    satellite: SolarArraySatellite,
+    verbose: bool = False
+):
+    """
+    Create MuJoCo model from SolarArraySatellite.
+    
+    Args:
+        satellite: SolarArraySatellite instance
+        verbose: Print build progress
+        
+    Returns:
+        Tuple of (model, data) MuJoCo objects
+    """
+    if not MUJOCO_AVAILABLE:
+        raise ImportError(
+            "MuJoCo is not installed. Install it with: pip install mujoco"
+        )
+    
+    if verbose:
+        print(f"Creating MuJoCo model for satellite:")
+        print(f"  Body mass: {satellite.body_params.mass} kg")
+        print(f"  Wings: {len([w for w in [satellite.left_wing, satellite.right_wing] if w is not None])}")
+        if satellite.manipulator is not None:
+            print(f"  Manipulator DOF: {satellite.manipulator.num_joints}")
+    
+    # Convert to ModelParameters
+    params = satellite.to_model_parameters()
+    
+    # Build MuJoCo model
+    builder = SolarArrayMuJoCoBuilder(params)
+    model = builder.build()
+    data = mujoco.MjData(model)
+
+    # Set initial joint positions for folded state
+    # MuJoCo stores joint names in model.names, need to find joint indices
+    for joint_name, joint_pos in builder.initial_joint_positions.items():
+        # Find joint index by name
+        joint_idx = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint_name)
+        if joint_idx >= 0:
+            data.qpos[joint_idx] = joint_pos
+
+    # Set base pose to origin with identity orientation
+    # Freejoint has 7 DOF: pos (3) + quat (4)
+    data.qpos[0:3] = [0.0, 0.0, 0.0]  # Position at origin
+    data.qpos[3:7] = [1.0, 0.0, 0.0, 0.0]  # Identity quaternion
+
+    # Forward kinematics to update body positions
+    mujoco.mj_forward(model, data)
+
+    return model, data

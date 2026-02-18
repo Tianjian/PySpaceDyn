@@ -82,13 +82,14 @@ class PIDController:
         # Total output
         output = p_term + i_term + d_term
 
+        # Ensure output is numpy array
+        if not isinstance(output, np.ndarray):
+            output = np.array(output)
+
         # Apply output limits
         if self.output_limits is not None:
             min_val, max_val = self.output_limits
-            if output.ndim == 0:  # Scalar
-                output = np.clip(output, min_val, max_val)
-            else:  # Vector
-                output = np.clip(output, min_val, max_val)
+            output = np.clip(output, min_val, max_val)
 
         return output
 

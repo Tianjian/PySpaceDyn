@@ -292,6 +292,44 @@ def create_simple_2link_model() -> ModelParameters:
     )
 
 
+def create_simple_spacecraft_model() -> ModelParameters:
+    """Create a simple spacecraft model for attitude control.
+
+    Returns:
+        ModelParameters: A spacecraft model
+    """
+    # Spacecraft body (single rigid body)
+    spacecraft_body = LinkParameters(
+        mass=100.0,
+        inertia=np.diag([50.0, 50.0, 50.0]),
+        center_of_mass=np.array([0, 0, 0]),
+        length=1.0,
+        name="spacecraft",
+    )
+
+    # No joints for single spacecraft
+    joint_params = []
+    connectivity = np.array([-1])  # Single link connected to base
+
+    # Base parameters (virtual base for coordinate frame)
+    base = LinkParameters(
+        mass=1.0,
+        inertia=np.eye(3) * 0.1,
+        center_of_mass=np.array([0, 0, 0]),
+        length=0.0,
+        name="virtual_base",
+    )
+
+    return ModelParameters(
+        num_links=1,
+        link_params=[spacecraft_body],
+        joint_params=joint_params,
+        connectivity=connectivity,
+        end_effectors=[],
+        base_params=base,
+    )
+
+
 def create_free_flying_robot() -> ModelParameters:
     """Create a simple free-flying space robot model.
 

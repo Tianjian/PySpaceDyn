@@ -124,14 +124,19 @@ class MujocoModelBuilder:
     def _add_world(self):
         """Add world body and robot structure."""
         self.xml_parts.append('  <worldbody>')
-        
+
+        # Add grid plane for reference
+        self.xml_parts.append('    <body name="grid_plane" pos="0 0 -0.5">')
+        self.xml_parts.append('      <geom name="grid" type="plane" size="3 3 0.005" rgba="0.5 0.5 0.5 0.3" mass="0"/>')
+        self.xml_parts.append('    </body>')
+
         # Add base body (floating base)
         self._add_base_body()
-        
+
         # Add links
         for i in range(self.model_params.num_links):
             self._add_link_body(i)
-        
+
         self.xml_parts.append('  </worldbody>')
     
     def _add_base_body(self):
@@ -145,9 +150,11 @@ class MujocoModelBuilder:
         
         # Add base geometry
         if lp.base_params.mass > 0:
+            # Size is half-extents, so for a 1.0m cube, size should be 0.5 0.5 0.5
+            half_size = lp.base_params.length / 2.0
             self.xml_parts.append(
                 f'      <geom name="base_geom" type="box" '
-                f'size="{0.1} {0.1} {0.1}" mass="{lp.base_params.mass}" '
+                f'size="{half_size} {half_size} {half_size}" mass="{lp.base_params.mass}" '
                 f'material="body_mat"/>'
             )
         

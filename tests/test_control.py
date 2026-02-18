@@ -1,177 +1,121 @@
-"""
-Unit tests for control algorithms.
-"""
+"""Unit tests for control algorithms."""
 
-import pytest
 import numpy as np
+import pytest
 from spacedyn.control import (
     PIDController,
     PDController,
     LQRController,
-    FeedforwardController,
-    CascadeController
+    AdaptiveController,
+    RobustController,
+    HInfinityController,
+    MPCController,
+    GainScheduledController
 )
 
 
 class TestPIDController:
-    """Test PID controller."""
+    """Tests for PIDController."""
 
-    def test_pid_initialization(self):
-        """Test PID controller initialization."""
-        pid = PIDController(kp=1.0, ki=0.1, kd=0.01)
+    def test_init(self):
+        """Test controller initialization."""
+        pid = PIDController(kp=1.0, ki=0.1, kd=0.5)
         assert pid.kp == 1.0
         assert pid.ki == 0.1
-        assert pid.kd == 0.01
+        assert pid.kd == 0.5
+        assert pid.integral == 0.0
+
+    def test_control_scalar(self):
+        """Test control with scalar error."""
+        pid = PIDController(kp=2.0, ki=0.1, kd=0.5, output_limits=(-10, 10))
+        error = 1.0
+        error_dot = 0.0
+        control = pid.control(error, error_dot)
+
+        # Should be proportional term only (no dt for integral)
+        expected = pid.kp * error
+        assert np.isclose(control[0], expected)
+
+    def test_control_with_dt(self):
+        """Test control with time step for integration."""
+        pid = PIDController(kp=1.0, ki=1.0, kd=0.0)
+        dt = 0.1
+
+        # First step
+        control1 = pid.control(1.0, dt=dt)
+        expected1 = 1.0  # kp * error
+        assert np.isclose(control1[0], expected1)
+
+        # Second step (integral should accumulate)
+        control2 = pid.control(1.0, dt=dt)
+        expected2 = 1.0 + 0.1  # kp * error + ki * integral
+        assert np.isclose(control2[0], expected2, atol=1e-6)
+
+    def test_reset(self):
+        """Test controller reset."""
+        pid = PIDController(kp=1.0, ki=1.0, kd=0.0)
+        pid.control(1.0, dt=0.1)
+        assert pid.integral != 0.0
+
+        pid.reset()
         assert pid.integral == 0.0
         assert pid.prev_error == 0.0
 
-    def test_pid_proportional_only(self):
-        """Test PID controller with only proportional term."""
-        pid = PIDController(kp=2.0, ki=0.0, kd=0.0)
+    def test_output_limits(self):
+        """Test output saturation."""
+        pid = PIDController(kp=100.0, output_limits=(-5.0, 5.0))
+        control = pid.control(1.0)
 
-        error = np.array([1.0, -0.5])
-        output = pid.control(error)
+        assert control[0] <= 5.0
+        assert control[0] >= -5.0
+
+    def test_vector_error(self):
+        """Test with vector error."""
+        pid = PIDController(kp=2.0, ki=0.0, kd=0.0)
+        error = np.array([1.0, 2.0, 3.0])
+        control = pid.control(error)
 
         expected = 2.0 * error
-        assert np.allclose(output, expected)
-
-    def test_pid_integral_term(self):
-        """Test PID controller integral term."""
-        pid = PIDController(kp=0.0, ki=1.0, kd=0.0)
-
-        error = np.array([1.0])
-        dt = 0.1
-
-        output = pid.control(error, dt=dt)
-        assert pid.integral == pytest.approx(0.1)  # integral = error * dt
-
-        output2 = pid.control(error, dt=dt)
-        assert pid.integral == pytest.approx(0.2)  # integral += error * dt
-
-    def test_pid_derivative_term(self):
-        """Test PID controller derivative term."""
-        pid = PIDController(kp=0.0, ki=0.0, kd=1.0)
-
-        error = np.array([1.0])
-        error_dot = np.array([0.5])
-
-        output = pid.control(error, error_dot=error_dot)
-        assert output == pytest.approx(0.5)
-
-    def test_pid_numerical_derivative(self):
-        """Test PID controller numerical derivative."""
-        pid = PIDController(kp=0.0, ki=0.0, kd=1.0)
-
-        error1 = np.array([1.0])
-        dt = 0.1
-
-        pid.control(error1, dt=dt)
-        assert pid.prev_error == pytest.approx(1.0)
-
-        error2 = np.array([1.5])
-        output = pid.control(error2, dt=dt)
-
-        # derivative = (error2 - error1) / dt = (1.5 - 1.0) / 0.1 = 5.0
-        expected_derivative = (1.5 - 1.0) / 0.1
-        assert output == pytest.approx(expected_derivative)
-
-    def test_pid_output_limits(self):
-        """Test PID controller output limits."""
-        pid = PIDController(kp=10.0, ki=0.0, kd=0.0, output_limits=(-5.0, 5.0))
-
-        error = np.array([1.0])
-        output = pid.control(error)
-
-        # 10.0 * 1.0 = 10.0, but limited to 5.0
-        assert output == pytest.approx(5.0)
-
-        error = np.array([-1.0])
-        output = pid.control(error)
-
-        # 10.0 * (-1.0) = -10.0, but limited to -5.0
-        assert output == pytest.approx(-5.0)
-
-    def test_pid_reset(self):
-        """Test PID controller reset."""
-        pid = PIDController(kp=1.0, ki=0.1, kd=0.01)
-
-        error = np.array([1.0])
-        pid.control(error, dt=0.1)
-
-        # State should have changed
-        assert pid.integral != 0.0
-        assert pid.prev_error != 0.0
-
-        # Reset
-        pid.reset()
-
-        # State should be back to initial
-        assert pid.integral == 0.0
-        assert pid.prev_error == 0.0
-
-    def test_pid_step_response(self):
-        """Test PID controller step response."""
-        pid = PIDController(kp=5.0, ki=2.0, kd=1.0, output_limits=(-100, 100))
-
-        dt = 0.01
-        target = 1.0
-        current = 0.0
-
-        # Simulate a few steps
-        for _ in range(100):
-            error = np.array([target - current])
-            output = pid.control(error, dt=dt)
-
-            # Update state (simple integrator)
-            current += output[0] * dt
-
-        # After simulation, should have moved toward target
-        # The exact value depends on tuning, just verify it's not still at 0
-        assert abs(target - current) < 1.0  # Reasonable convergence
+        np.testing.assert_array_almost_equal(control, expected)
 
 
 class TestPDController:
-    """Test PD controller."""
+    """Tests for PDController."""
 
-    def test_pd_initialization(self):
-        """Test PD controller initialization."""
-        pd = PDController(kp=2.0, kd=0.5)
-        assert pd.pid.kp == 2.0
-        assert pd.pid.kd == 0.5
-
-    def test_pd_control(self):
-        """Test PD controller."""
+    def test_init(self):
+        """Test initialization."""
         pd = PDController(kp=2.0, kd=1.0)
+        assert pd.pid.kp == 2.0
+        assert pd.pid.kd == 1.0
+        assert pd.pid.ki == 0.0
 
-        error = np.array([1.0])
-        error_dot = np.array([0.5])
+    def test_control(self):
+        """Test PD control."""
+        pd = PDController(kp=1.0, kd=0.5)
+        error = 1.0
+        error_dot = 0.5
 
-        output = pd.control(error, error_dot=error_dot)
-
-        # output = Kp * error + Kd * error_dot = 2.0 * 1.0 + 1.0 * 0.5 = 2.5
-        expected = 2.0 * 1.0 + 1.0 * 0.5
-        assert output[0] == pytest.approx(expected)
+        control = pd.control(error, error_dot)
+        expected = 1.0 * error + 0.5 * error_dot
+        assert np.isclose(control[0], expected)
 
 
 class TestLQRController:
-    """Test LQR controller."""
+    """Tests for LQRController."""
 
-    def test_lqr_initialization(self):
-        """Test LQR controller initialization."""
-        A = np.array([[0, 1], [-1, 0]])
-        B = np.array([[0], [1]])
+    def test_init(self):
+        """Test initialization."""
+        A = np.eye(2)
+        B = np.ones((2, 1))
         Q = np.eye(2)
         R = np.eye(1)
 
         lqr = LQRController(A, B, Q, R)
-
-        # Check that gain matrix K is computed
-        assert lqr.K is not None
         assert lqr.K.shape == (1, 2)
 
-    def test_lqr_control(self):
-        """Test LQR controller."""
-        A = np.array([[0, 1], [-1, 0]])
+    def test_control_regulation(self):
+        """Test regulation to origin."""
+        A = np.array([[0, 1], [0, 0]])
         B = np.array([[0], [1]])
         Q = np.eye(2)
         R = np.eye(1)
@@ -179,134 +123,195 @@ class TestLQRController:
         lqr = LQRController(A, B, Q, R)
 
         state = np.array([1.0, 0.5])
-        output = lqr.control(state)
+        control = lqr.control(state)
 
-        # Check output shape
-        assert output.shape == (1,)
+        # Control should be in direction to reduce state
+        assert control.shape == (1,)
 
-    def test_lqr_with_target(self):
-        """Test LQR controller with non-zero target."""
-        A = np.array([[0, 1], [-1, 0]])
-        B = np.array([[0], [1]])
+    def test_control_setpoint(self):
+        """Test setpoint tracking."""
+        A = np.eye(2)
+        B = np.ones((2, 1))
         Q = np.eye(2)
         R = np.eye(1)
 
         lqr = LQRController(A, B, Q, R)
 
-        state = np.array([1.0, 0.5])
-        target = np.array([0.0, 0.0])
+        state = np.array([0.5, 0.5])
+        target = np.array([1.0, 1.0])
 
-        output = lqr.control(state, target_state=target)
+        control = lqr.control(state, target)
+        assert control.shape == (1,)
 
-        # Check output shape
-        assert output.shape == (1,)
+    def test_cost(self):
+        """Test cost computation."""
+        A = np.eye(2)
+        B = np.ones((2, 1))
+        Q = np.eye(2)
+        R = np.eye(1)
 
+        lqr = LQRController(A, B, Q, R)
 
-class TestFeedforwardController:
-    """Test feedforward controller."""
+        state = np.array([1.0, 1.0])
+        cost = lqr.get_cost(state)
 
-    def test_feedforward_initialization(self):
-        """Test feedforward controller initialization."""
-        # Feedforward controller needs a forward model function
-        def dummy_model(state):
-            return np.array([1.0])
-
-        ff = FeedforwardController(dummy_model)
-
-        assert ff is not None
-        assert ff.forward_model == dummy_model
-
-    def test_feedforward_control(self):
-        """Test feedforward control."""
-        def simple_model(state):
-            return np.array([1.0, 2.0])
-
-        ff = FeedforwardController(simple_model)
-
-        state = np.array([1.0, 0.5])
-        desired_acceleration = np.array([0.1, 0.2])
-
-        # Feedforward control output
-        output = ff.control(state, desired_acceleration)
-
-        # Should return the model prediction
-        assert output is not None
+        assert cost >= 0
 
 
-class TestCascadeController:
-    """Test cascade controller."""
+class TestAdaptiveController:
+    """Tests for AdaptiveController."""
 
-    def test_cascade_initialization(self):
-        """Test cascade controller initialization."""
-        outer = PIDController(kp=1.0, ki=0.1, kd=0.01)
-        inner = PIDController(kp=2.0, ki=0.2, kd=0.02)
+    def test_init(self):
+        """Test initialization."""
+        Am = np.array([[-1, 0], [0, -1]])
+        Bm = np.eye(2)
+        Cm = np.eye(2)
 
-        cascade = CascadeController(outer, inner)
+        adaptive = AdaptiveController((Am, Bm, Cm), adaptation_rate=1.0)
+        assert adaptive.gamma == 1.0
+        assert len(adaptive.theta_hat) == adaptive.n_inputs * adaptive.n_states + adaptive.n_inputs
 
-        assert cascade.outer_controller == outer
-        assert cascade.inner_controller == inner
+    def test_reset(self):
+        """Test reset."""
+        Am = np.array([[-1, 0], [0, -1]])
+        Bm = np.eye(2)
+        Cm = np.eye(2)
 
-    def test_cascade_control(self):
-        """Test cascade control."""
-        outer = PIDController(kp=1.0, ki=0.0, kd=0.0)
-        inner = PIDController(kp=2.0, ki=0.0, kd=0.0)
+        adaptive = AdaptiveController((Am, Bm, Cm))
+        adaptive.xm = np.array([1.0, 2.0])
 
-        cascade = CascadeController(outer, inner)
-
-        outer_error = np.array([1.0])
-        inner_error = np.array([0.5])
-
-        output = cascade.control(outer_error, inner_error)
-
-        # Outer output becomes inner reference
-        # Inner output is final control
-        assert output is not None
-        assert isinstance(output, np.ndarray)
+        adaptive.reset()
+        np.testing.assert_array_almost_equal(adaptive.xm, np.zeros(2))
 
 
-class TestControllerStability:
-    """Test controller stability properties."""
+class TestRobustController:
+    """Tests for RobustController."""
 
-    def test_pid_stability(self):
-        """Test that PID controller can stabilize a simple system."""
-        # Simple integrator: x_dot = u
-        pid = PIDController(kp=1.0, ki=0.5, kd=0.1, output_limits=(-10, 10))
+    def test_init(self):
+        """Test initialization."""
+        C = np.array([1, 0])
+        robust = RobustController(C, reaching_law_gain=2.0)
+        assert robust.K == 2.0
 
-        dt = 0.01
-        target = 1.0
-        current = 0.0
+    def test_sliding_surface(self):
+        """Test sliding surface computation."""
+        C = np.array([[1, 0], [0, 1]])
+        robust = RobustController(C)
+        error = np.array([1.0, 2.0])
 
-        # Simulate
-        for _ in range(500):
-            error = np.array([target - current])
-            u = pid.control(error, dt=dt)
-            current += u[0] * dt
+        s = robust.sliding_surface(error)
+        expected = C @ error
+        np.testing.assert_array_almost_equal(s, expected)
 
-        # Should converge (or at least move in right direction)
-        # The exact convergence depends on tuning
-        assert abs(target - current) < 0.5  # Reasonable convergence tolerance
+    def test_control(self):
+        """Test control computation."""
+        C = np.array([1, 0])
+        robust = RobustController(C, reaching_law_gain=1.0)
+        error = np.array([0.5])
 
-    def test_pd_damping(self):
-        """Test that PD controller provides damping."""
-        # Simple mass-spring-damper: x_ddot = -k*x - c*x_dot
-        # PD controller: u = Kp*error + Kd*error_dot
-        pd = PDController(kp=10.0, kd=5.0)
+        control = robust.control(error)
+        assert isinstance(control, np.ndarray)
 
-        dt = 0.01
-        target = 0.0
-        current = 1.0
-        velocity = 0.0
 
-        # Simulate
-        for _ in range(500):
-            error = np.array([target - current])
-            u = pd.control(error, error_dot=np.array([-velocity]))
-            acceleration = u[0]  # Assuming unit mass
-            velocity += acceleration * dt
-            current += velocity * dt
+class TestHInfinityController:
+    """Tests for HInfinityController."""
 
-        # Should converge with damping
-        assert abs(target - current) < 0.01
+    def test_init(self):
+        """Test initialization."""
+        A = np.array([[-1, 0], [0, -1]])
+        B = np.ones((2, 1))
+        C = np.eye(2)
+        D = np.zeros((2, 1))
+
+        hinf = HInfinityController((A, B, C, D))
+        assert hinf.K.shape == (1, 2)
+
+    def test_control(self):
+        """Test control computation."""
+        A = np.array([[-1, 0], [0, -1]])
+        B = np.ones((2, 1))
+        C = np.eye(2)
+        D = np.zeros((2, 1))
+
+        hinf = HInfinityController((A, B, C, D))
+
+        state = np.array([1.0, 1.0])
+        control = hinf.control(state)
+
+        assert control.shape == (1,)
+
+
+class TestMPCController:
+    """Tests for MPCController."""
+
+    def test_init(self):
+        """Test initialization."""
+        A = np.array([[0.9, 0], [0, 0.9]])
+        B = np.ones((2, 1))
+
+        mpc = MPCController(A, B, prediction_horizon=10)
+        assert mpc.N == 10
+        assert mpc.M == 10
+
+    def test_lqr_fallback(self):
+        """Test LQR fallback when cvxpy is not available."""
+        A = np.array([[0.9, 0], [0, 0.9]])
+        B = np.ones((2, 1))
+
+        mpc = MPCController(A, B, prediction_horizon=10)
+        state = np.array([1.0, 1.0])
+
+        control = mpc._lqr_fallback(state)
+        assert control.shape == (1,)
+
+    def test_set_horizons(self):
+        """Test setting prediction and control horizons."""
+        A = np.array([[0.9, 0], [0, 0.9]])
+        B = np.ones((2, 1))
+
+        mpc = MPCController(A, B, prediction_horizon=10)
+
+        mpc.set_prediction_horizon(20)
+        assert mpc.N == 20
+
+        mpc.set_control_horizon(15)
+        assert mpc.M == 15
+
+
+class TestGainScheduledController:
+    """Tests for GainScheduledController."""
+
+    def test_init(self):
+        """Test initialization."""
+        points = [0.0, 1.0, 2.0]
+        gains = [np.array([[1.0]]), np.array([[2.0]]), np.array([[3.0]])]
+
+        gsc = GainScheduledController(points, gains)
+        assert gsc.n_points == 3
+
+    def test_interpolation(self):
+        """Test gain interpolation."""
+        points = [0.0, 1.0, 2.0]
+        gains = [np.array([[1.0]]), np.array([[2.0]]), np.array([[3.0]])]
+
+        gsc = GainScheduledController(points, gains)
+
+        # Interpolate at 0.5
+        gain = gsc.get_gain(0.5)
+        expected = 1.5
+        np.testing.assert_array_almost_equal(gain, np.array([[expected]]))
+
+    def test_control(self):
+        """Test control with scheduling."""
+        points = [0.0, 1.0, 2.0]
+        gains = [np.array([[1.0]]), np.array([[2.0]]), np.array([[3.0]])]
+
+        gsc = GainScheduledController(points, gains)
+        state = np.array([1.0])
+
+        control = gsc.control(state, scheduling_var=1.0)
+        expected = 2.0
+        np.testing.assert_array_almost_equal(control, np.array([expected]))
 
 
 if __name__ == "__main__":

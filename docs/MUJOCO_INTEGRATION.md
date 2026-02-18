@@ -604,9 +604,377 @@ pip install mujoco>=3.0.0
 - Verify joint limits
 - Add damping
 
+## Solar Array Integration
+
+PySpaceDyn provides specialized tools for simulating spacecraft with solar arrays.
+
+### Solar Array MuJoCo Models
+
+```python
+from spacedyn.models import SolarWingConfig, create_simple_solar_satellite
+from spacedyn.mujoco import create_mujoco_model_from_satellite
+
+# Create solar wings
+left_wing = SolarWingConfig(
+    position=np.array([-1.5, 0, 0]),
+    axis="left",
+    num_panels=2,
+    panel_length=5.0,
+    panel_width=2.0,
+    is_flexible=True,
+    num_modes=5
+)
+
+# Create satellite
+satellite = create_simple_solar_satellite(
+    body_mass=100.0,
+    left_wing=left_wing,
+    right_wing=left_wing  # Use same config for right
+)
+
+# Build MuJoCo model
+model, data = create_mujoco_model_from_satellite(satellite)
+```
+
+### Orbital Robot Simulator
+
+Coupled orbital-attitude-manipulator simulation:
+
+```python
+from spacedyn.orbital import OrbitalElements
+from spacedyn.mujoco import OrbitalRobotSimulator
+
+# Define orbit
+orbit = OrbitalElements(
+    semimajor_axis=7000e3,  # 7000 km
+    eccentricity=0.001,
+    inclination=np.radians(51.6)
+)
+
+# Create coupled simulator
+sim = OrbitalRobotSimulator(
+    model=model,
+    data=data,
+    orbit=orbit,
+    satellite=satellite
+)
+
+# Step with coupled dynamics
+dt = 0.01
+for step in range(10000):
+    # Orbital-attitude-manipulator coupling
+    sim.step_coupled(dt)
+    
+    # Get full state
+    state = sim.get_full_state()
+    print(f"Power: {state['power']/1000:.1f} kW")
+```
+
+### Solar Cell Textures
+
+Generate realistic solar cell textures:
+
+```python
+from spacedyn.mujoco import SolarArrayVisualization
+
+# Create MuJoCo XML for solar cells
+xml = SolarArrayVisualization.create_solar_cell_texture_xml(cell_size=0.1)
+
+# This generates:
+# - Checkerboard texture pattern
+# - Solar cell material definition
+# - Proper texrepeat for realistic appearance
+```
+
+## Mission Scenarios
+
+Pre-built mission scenarios for space operations:
+
+```python
+from spacedyn.mujoco import MissionScenarios, MissionExecutor
+
+# Solar deployment scenario
+scenario = MissionScenarios.solar_deployment_scenario()
+
+# Execute scenario
+executor = MissionExecutor(scenario)
+executor.start()
+
+while not executor.is_complete():
+    executor.step(dt=0.01)
+    
+    # Get telemetry
+    telemetry = executor.get_telemetry()
+```
+
+### Available Scenarios
+
+1. **Solar Deployment** - Sequential solar array deployment with vibration suppression
+2. **Satellite Grasping** - Approach, capture, and berthing operations
+3. **Debris Removal** - Non-cooperative target capture and deorbit
+
+## Visualization Tools
+
+### Solar Array Visualization
+
+```python
+from spacedyn.mujoco import SolarArrayVisualization
+
+viz = SolarArrayVisualization(figsize=(12, 8))
+
+# Deployment sequence
+viz.plot_deployment_sequence(
+    times=time_array,
+    wing_angles={'left': left_angles, 'right': right_angles},
+    power=power_array,
+    save_path='deployment.png'
+)
+
+# Flexible mode shapes
+viz.plot_flexible_mode(
+    mode_shapes=mode_arrays,
+    frequencies=[0.5, 1.2, 2.8],
+    wing_length=10.0,
+    save_path='modes.png'
+)
+
+# Power generation analysis
+viz.plot_power_generation(
+    times=time_array,
+    power=power_array,
+    save_path='power.png'
+)
+
+# Mission dashboard
+viz.create_summary_dashboard(
+    times=time_array,
+    wing_angles={'left': left_angles, 'right': right_angles},
+    power=power_array,
+    save_path='dashboard.png'
+)
+```
+
+### Mission Timeline
+
+```python
+# Visualize mission phases
+phases = [
+    {'name': 'Initialization', 'start_time': 0, 'duration': 60},
+    {'name': 'Deployment', 'start_time': 60, 'duration': 120},
+    {'name': 'Operation', 'start_time': 180, 'duration': 180}
+]
+viz.plot_mission_timeline(phases, save_path='timeline.png')
+```
+
+## Examples
+
+### Basic Simulation
+
+See `examples/07_mujoco_basic.py` for a complete example.
+
+### Sensor Modeling
+
+See `examples/08_sensor_modeling.py` for sensor integration.
+
+### Actuator Control
+
+See `examples/09_actuator_control.py` for actuator usage.
+
+### Attitude Estimation
+
+See `examples/10_attitude_estimation.py` for sensor fusion.
+
+### Formation Flying
+
+See `examples/11_formation_flying.py` for multi-robot control.
+
+### Advanced Visualization
+
+See `examples/12_advanced_visualization.py` for visualization techniques.
+
+### Contact Dynamics
+
+See `examples/13_contact_dynamics.py` for contact simulation.
+
+### Solar Array Satellite
+
+See `examples/24_solar_satellite_demo.py` for solar array modeling.
+
+### Solar Flexible Dynamics
+
+See `examples/25_solar_flexible_dynamics.py` for flexible dynamics.
+
+### Solar Power Tracking
+
+See `examples/26_solar_power_tracking.py` for sun tracking control.
+
+### Robot with Solar Wings
+
+See `examples/27_robot_with_solar_wings.py` for space robot simulation.
+
+### Complete Spacecraft Mission
+
+See `examples/28_complete_spacecraft.py` for integrated mission simulation.
+
+## Performance Tips
+
+### 1. Use Appropriate Time Steps
+
+```python
+# For real-time simulation
+model.opt.timestep = 0.002  # 500 Hz
+
+# For high-fidelity simulation
+model.opt.timestep = 0.0001  # 10 kHz
+
+# For flexible structures, use smaller steps
+model.opt.timestep = 0.00005  # 20 kHz
+```
+
+### 2. Batch Data Recording
+
+```python
+# Instead of storing every step
+positions = []
+for i in range(n_steps):
+    sim.step()
+    positions.append(sim.data.qpos.copy())  # Slow
+
+# Use numpy arrays and less frequent recording
+recording_interval = 10
+positions = []
+for i in range(n_steps):
+    sim.step()
+    if i % recording_interval == 0:
+        positions.append(sim.data.qpos.copy())
+positions = np.array(positions)  # Faster
+```
+
+### 3. Disable Visualization During Batch Runs
+
+```python
+# Set render to false for faster simulation
+mujoco.mj_forward(model, data)  # Physics only
+# vs
+mujoco.mj_step(model, data)  # Physics + rendering
+```
+
+### 4. Use Multiple Steps per Control Update
+
+```python
+# Run multiple physics steps per control cycle
+control_interval = 10
+physics_steps_per_control = 10
+
+for control_step in range(n_steps // control_interval):
+    # Update control
+    control = compute_control()
+    # Run physics
+    for _ in range(physics_steps_per_control):
+        sim.step(control)
+```
+
+### 5. Optimize Flexible Model Complexity
+
+```python
+# Reduce number of modes for faster simulation
+wing_config = SolarWingConfig(
+    num_modes=3,  # Instead of 5 or 7
+    ...
+)
+
+# Use rigid wings if flexibility not critical
+wing_config = SolarWingConfig(
+    is_flexible=False,
+    ...
+)
+```
+
+### 6. Use Efficient Data Structures
+
+```python
+# Pre-allocate arrays
+n_steps = 10000
+state_log = {
+    'time': np.zeros(n_steps),
+    'position': np.zeros((n_steps, 3)),
+    'attitude': np.zeros((n_steps, 4))
+}
+
+# Fill in loop
+for i in range(n_steps):
+    sim.step()
+    state = sim.get_state()
+    state_log['time'][i] = sim.time
+    state_log['position'][i] = state.base_position
+    state_log['attitude'][i] = state.base_orientation
+```
+
+## Troubleshooting
+
+### MuJoCo Not Found
+
+**Error**: `ImportError: MuJoCo is not installed`
+
+**Solution**: Install MuJoCo
+```bash
+pip install mujoco>=3.0.0
+```
+
+### Model Building Errors
+
+**Error**: `ValueError: XML Error: ...`
+
+**Solution**: Check ModelParameters for:
+- Valid mass and inertia matrices
+- Correct connectivity matrix
+- Proper joint limits
+
+### Performance Issues
+
+**Symptom**: Simulation running slowly
+
+**Solutions**:
+- Increase time step
+- Reduce recording frequency
+- Disable visualization
+- Use fewer contact points
+- Reduce number of flexible modes
+
+### Numerical Instability
+
+**Symptom**: Simulation diverges or crashes
+
+**Solutions**:
+- Decrease time step
+- Check for singularities
+- Verify joint limits
+- Add damping
+
+### Solar Array Vibration
+
+**Symptom**: Excessive vibration during deployment
+
+**Solutions**:
+- Use `VibrationSuppressor` for active damping
+- Reduce deployment speed
+- Increase structural stiffness
+- Add damping to joints
+
+### Low Power Generation
+
+**Symptom**: Solar power output is lower than expected
+
+**Solutions**:
+- Check solar panel efficiency (should be ~0.28)
+- Verify deployment angle (should be near π for maximum power)
+- Check sun incidence angle
+- Verify attitude quaternion is correctly normalized
+
 ## Additional Resources
 
 - [MuJoCo Documentation](https://mujoco.readthedocs.io/)
-- [PySpaceDyn API Reference](API_REFERENCE.md)
+- [PySpaceDyn API Reference](../API_REFERENCE.md)
+- [Space Robot Guide](./SPACE_ROBOT_GUIDE.md)
 - [Examples](../examples/)
 - [Design Document](../DESIGN.md)
