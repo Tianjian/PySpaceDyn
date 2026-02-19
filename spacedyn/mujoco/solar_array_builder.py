@@ -209,11 +209,11 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         """
         wing_name = f"solar_wing_{wing_config.axis}_{index}"
 
-        self.xml_parts.append(f'    <!-- Solar Wing ({wing_config.axis}) -->')
+        self.xml_parts.append(f'      <!-- Solar Wing ({wing_config.axis}) -->')
 
         # Deployment hinge at the 40cm long edge (Z-axis)
-        # Wing body is positioned at the body surface
-        self.xml_parts.append(f'    <body name="{wing_name}" pos="{wing_config.position[0]} {wing_config.position[1]} {wing_config.position[2]}">')
+        # Wing body is positioned at the body surface (Y=±0.10 face, 40cm edge runs along Z)
+        self.xml_parts.append(f'      <body name="{wing_name}" pos="{wing_config.position[0]} {wing_config.position[1]} {wing_config.position[2]}">')
 
         # Determine direction for panel extension
         wing_direction = -1 if wing_config.axis == "left" else 1
@@ -223,7 +223,7 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         # Joint position is at the wing body origin (no pos specified = origin)
         # This is where Panel0's near edge will connect
         axis_str = "0 0 1"
-        self.xml_parts.append(f'      <joint name="{wing_name}_deployment" type="hinge" axis="{axis_str}" limited="true" range="{wing_config.deployment_angle} {wing_config.max_deployment_angle}" damping="{wing_config.hinge_damping}" />')
+        self.xml_parts.append(f'        <joint name="{wing_name}_deployment" type="hinge" axis="{axis_str}" limited="true" range="{wing_config.deployment_angle} {wing_config.max_deployment_angle}" damping="{wing_config.hinge_damping}" />')
 
         # Add panel geometry
         if wing_config.is_flexible:
@@ -231,7 +231,7 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         else:
             self._add_rigid_solar_panel(wing_config, wing_name)
 
-        self.xml_parts.append('    </body>')
+        self.xml_parts.append('      </body>')
     
     def _add_flexible_solar_panels(
         self,
@@ -272,16 +272,16 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
 
                 # Geometry: size=(half_length, half_width, half_thickness)
                 # Panel extends in X (length), Y (width), Z (thickness)
-                self.xml_parts.append(f'      <body name="{segment_name}" pos="{x_pos} {y_pos} {z_pos}">')
-                self.xml_parts.append(f'        <geom name="{segment_name}_geom" type="box" size="{segment_length/2} {wing_config.panel_width/2} {wing_config.panel_thickness/2}" mass="{segment_mass}" material="solar_mat" />')
+                self.xml_parts.append(f'        <body name="{segment_name}" pos="{x_pos} {y_pos} {z_pos}">')
+                self.xml_parts.append(f'          <geom name="{segment_name}_geom" type="box" size="{segment_length/2} {wing_config.panel_width/2} {wing_config.panel_thickness/2}" mass="{segment_mass}" material="solar_mat" />')
 
                 # Flexible joint (spring-damper via actuator)
                 if seg_idx > 0 or panel_idx > 0:
                     # Connect to previous segment
                     damping = 100.0   # Nm·s/rad
-                    self.xml_parts.append(f'        <joint name="{segment_name}_flex" type="hinge" axis="0 0 1" limited="true" range="-0.1 0.1" damping="{damping}" />')
+                    self.xml_parts.append(f'          <joint name="{segment_name}_flex" type="hinge" axis="0 0 1" limited="true" range="-0.1 0.1" damping="{damping}" />')
 
-                self.xml_parts.append('      </body>')
+                self.xml_parts.append('        </body>')
     
     def _add_rigid_solar_panel(
         self,
@@ -312,12 +312,11 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         #   Y from -0.01 to +0.01 (2cm thickness - thin dimension)
         #   Z from -0.2 to +0.2 (40cm length - along hinge axis)
         #
-        # Wing deployment is around Z axis (hinge along 40cm edge)
+        # Wing deployment is around Z axis (hinge along 40cm edge on Y=±0.10 face)
         # Panels extend outward from body in X direction
-        # Left wing: extends toward -X, Right wing: extends toward +X
+        # Left wing (at Y=-0.10): extends toward -X, Right wing (at Y=+0.10): extends toward +X
 
         # Determine extension direction based on wing axis
-        # Left wing (at Z=-0.2): panels extend toward -X, Right wing (at Z=+0.2): panels extend toward +X
         wing_direction = -1 if wing_config.axis == "left" else 1
 
         # Build nested structure: Panel0 is child of wing, Panel1 is child of Panel0, etc.
@@ -347,7 +346,8 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                 z_pos = 0
 
             # Determine indentation based on nesting depth
-            indent = '      ' + '  ' * panel_idx
+            # wing body is at 6 spaces, so panels start at 8 spaces
+            indent = '        ' + '  ' * panel_idx
             self.xml_parts.append(f'{indent}<body name="{panel_name}" pos="{x_pos} {y_pos} {z_pos}">')
 
             # Add hinge joint (except for Panel0 which uses deployment joint from parent)
@@ -384,7 +384,7 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
 
         # Close all panel bodies in reverse order
         for panel_idx in range(wing_config.num_panels - 1, -1, -1):
-            indent = '      ' + '  ' * panel_idx
+            indent = '        ' + '  ' * panel_idx
             self.xml_parts.append(f'{indent}</body>')
     
     def _add_assets(self):
