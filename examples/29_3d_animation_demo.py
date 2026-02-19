@@ -76,7 +76,11 @@ def demo_basic_animation():
 
     print(f"\nAnimating for {duration}s...")
     print("Close the viewer window to stop early.")
-    print("Press 'R' at any time to restart to folded state")
+    print("\n" + "="*60)
+    print("TERMINAL COMMANDS (type in this terminal):")
+    print("  'r' or 'restart' - Restart animation to folded state")
+    print("  'q' or 'quit'   - Stop animation early")
+    print("="*60)
 
     try:
         animator.animate_sequence(
@@ -157,7 +161,11 @@ def demo_solar_deployment():
         sequential = False
         print("\nUsing simultaneous deployment")
 
-    print("\nPress 'R' during deployment to restart to folded state")
+    print("\n" + "="*60)
+    print("TERMINAL COMMANDS (type in this terminal):")
+    print("  'r' or 'restart' - Restart deployment to folded state")
+    print("  'q' or 'quit'   - Stop deployment early")
+    print("="*60)
 
     try:
         # Animate deployment

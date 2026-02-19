@@ -69,7 +69,7 @@ class MuJoCoAnimator:
         """
         try:
             from mujoco import viewer
-            # Use launch_passive for compatibility
+            # Use launch_passive for programmatic control
             self.viewer = viewer.launch_passive(self.model, self.data)
             print("3D Viewer launched successfully")
             print("Controls:")
@@ -78,8 +78,7 @@ class MuJoCoAnimator:
             print("  - Shift+drag: Pan")
             print("  - Space: Pause")
             print("  - Tab: Cycle views")
-            print("  - 'R' key: Restart simulation to initial folded state")
-            print("\nNote: Reference frame (X=red, Y=green, Z=blue) and grid are in the scene")
+            print("\nNote: Click the viewer window to give it keyboard focus")
             return True
         except ImportError:
             print("MuJoCo viewer not available")
@@ -170,7 +169,8 @@ class MuJoCoAnimator:
         duration: float,
         control_callback: Optional[Callable] = None,
         record: bool = None,
-        enable_restart: bool = True
+        enable_restart: bool = True,
+        check_stdin: bool = True
     ):
         """
         Animate a sequence of frames.
@@ -179,41 +179,57 @@ class MuJoCoAnimator:
             duration: Animation duration in seconds
             control_callback: Callback function for control input
             record: Whether to record (overrides init)
-            enable_restart: Whether to enable 'R' key to restart
+            enable_restart: Whether to enable restart functionality
+            check_stdin: Whether to check stdin for restart command
         """
+        import sys
+        import select
+
         num_frames = int(duration * self.fps)
         record = record if record is not None else self.record
 
         print(f"Animating {num_frames} frames at {self.fps} FPS...")
-        if enable_restart:
-            print("Press 'R' during animation to restart to initial state")
+        if enable_restart and check_stdin:
+            print("Type 'r' or 'restart' in the terminal to restart to initial state")
+            print("Type 'q' or 'quit' to stop early")
 
         # Store original qpos for restart
         original_qpos = self.data.qpos.copy()
         original_qvel = self.data.qvel.copy()
         original_time = self.data.time
 
-        for i in range(num_frames):
-            # Check for restart request
-            if self.should_restart and enable_restart:
-                self._restore_state(original_qpos, original_qvel, original_time)
-                i = -1  # Reset loop counter
-                continue
+        try:
+            for i in range(num_frames):
+                # Check stdin for commands
+                if enable_restart and check_stdin:
+                    if sys.stdin in select.select([sys.stdin], [], [], 0)[0]:
+                        cmd = sys.stdin.readline().strip().lower()
+                        if cmd in ['r', 'restart']:
+                            print("\n*** Restarting simulation to initial state ***")
+                            self._restore_state(original_qpos, original_qvel, original_time)
+                            i = -1  # Reset loop counter
+                            continue
+                        elif cmd in ['q', 'quit']:
+                            print("\n*** Animation stopped by user ***")
+                            break
 
-            # Get control from callback
-            control = None
-            if control_callback is not None:
-                control = control_callback(self.data, i / num_frames)
+                # Get control from callback
+                control = None
+                if control_callback is not None:
+                    control = control_callback(self.data, i / num_frames)
 
-            # Step and render
-            self.step_animation(control)
+                # Step and render
+                self.step_animation(control)
 
-            # Record frame if enabled
-            if record and self.record_path:
-                # TODO: Implement frame recording
-                pass
+                # Record frame if enabled
+                if record and self.record_path:
+                    # TODO: Implement frame recording
+                    pass
 
-        print(f"Animation complete: {num_frames} frames")
+        except KeyboardInterrupt:
+            print("\n*** Animation interrupted by Ctrl+C ***")
+
+        print(f"Animation complete: {i+1} frames")
 
     def _restore_state(self, qpos, qvel, time):
         """Restore simulation state."""
@@ -221,7 +237,6 @@ class MuJoCoAnimator:
         self.data.qvel[:] = qvel[:]
         self.data.time = time
         mujoco.mj_forward(self.model, self.data)
-        print("Simulation restarted to initial state")
         self.should_restart = False
     
     def close(self):
@@ -628,13 +643,8 @@ def create_spacecraft_animator(
     Returns:
         Appropriate animator instance
     """
-    # Choose animator class based on mode and interactive flag
-    if interactive:
-        # Use interactive animator with restart support
-        base_animator = InteractiveAnimator(model, data, fps, initial_state_callback)
-    else:
-        # Use basic animator
-        base_animator = MuJoCoAnimator(model, data, fps, initial_state_callback=initial_state_callback)
+    # Always use base MuJoCoAnimator with restart support via stdin
+    base_animator = MuJoCoAnimator(model, data, fps, initial_state_callback=initial_state_callback)
 
     if mode == "solar":
         # Identify wing joints
@@ -672,148 +682,3 @@ def create_spacecraft_animator(
         return base_animator
 
 
-class InteractiveAnimator(MuJoCoAnimator):
-    """
-    Interactive animator with keyboard controls for restart functionality.
-    """
-
-    def __init__(
-        self,
-        model: mujoco.MjModel,
-        data: mujoco.MjData,
-        fps: int = 30,
-        initial_state_callback: Optional[Callable] = None
-    ):
-        """Initialize interactive animator."""
-        super().__init__(model, data, fps, initial_state_callback=initial_state_callback)
-        self.restart_pressed = False
-
-    def launch_viewer(self) -> bool:
-        """
-        Launch MuJoCo viewer with keyboard input support.
-
-        Returns:
-            True if viewer launched successfully
-        """
-        try:
-            # Try to use glfw-based viewer for keyboard support
-            try:
-                import glfw
-                return self._launch_glfw_viewer()
-            except ImportError:
-                print("GLFW not available, falling back to basic viewer")
-                return super().launch_viewer()
-        except Exception as e:
-            print(f"Failed to launch interactive viewer: {e}")
-            return super().launch_viewer()
-
-    def _launch_glfw_viewer(self) -> bool:
-        """Launch GLFW-based viewer with keyboard support."""
-        import glfw
-        from mujoco import MjvCamera, MjvOption, mjrContext, mjr_render, glfw_make_context_current, glfw_get_window_size
-
-        # Initialize GLFW
-        if not glfw.init():
-            print("Failed to initialize GLFW")
-            return False
-
-        # Create window
-        glfw.window_hint(glfw.VISIBLE, glfw.FALSE)
-        window = glfw.create_window(1200, 900, "PySpaceDyn - Press 'R' to restart", None, None)
-        if not window:
-            glfw.terminate()
-            return False
-
-        glfw.make_context_current(window)
-        glfw.swap_interval(1)
-
-        # Initialize MuJoCo rendering
-        ctx = mjrContext()
-        camera = MjvCamera()
-        opt = MjvOption()
-
-        # Set camera
-        mujoco.mjv_defaultCamera(camera)
-        mujoco.mjv_defaultOption(opt)
-
-        # Make window visible
-        glfw.show_window(window)
-
-        self.viewer_window = window
-        print("Interactive viewer launched")
-        print("Press 'R' to restart to initial folded state")
-        return True
-
-    def animate_sequence(
-        self,
-        duration: float,
-        control_callback: Optional[Callable] = None,
-        record: bool = None,
-        enable_restart: bool = True
-    ):
-        """
-        Animate with interactive restart support.
-
-        Args:
-            duration: Animation duration in seconds
-            control_callback: Callback function for control input
-            record: Whether to record
-            enable_restart: Whether to enable 'R' key to restart
-        """
-        num_frames = int(duration * self.fps)
-
-        # Store initial state
-        initial_qpos = self.data.qpos.copy()
-        initial_qvel = self.data.qvel.copy()
-        initial_time = self.data.time
-
-        # Check if we have an interactive viewer
-        if not hasattr(self, 'viewer_window'):
-            # Use parent implementation
-            return super().animate_sequence(duration, control_callback, record, enable_restart)
-
-        import glfw
-        window = self.viewer_window
-
-        print(f"Animating {num_frames} frames at {self.fps} FPS...")
-        print("Press 'R' to restart simulation to initial folded state")
-
-        for i in range(num_frames):
-            # Check for window close
-            if glfw.window_should_close(window):
-                break
-
-            # Check for 'R' key press
-            self.restart_pressed = False
-            glfw.poll_events()
-
-            # Get key states
-            state = glfw.get_key(window, glfw.KEY_R)
-            if state == glfw.PRESS:
-                if not self.restart_pressed:
-                    self.restart_pressed = True
-                    self._restore_state(initial_qpos, initial_qvel, initial_time)
-                    i = -1  # Reset loop counter
-                    continue
-
-            # Get control from callback
-            control = None
-            if control_callback is not None:
-                control = control_callback(self.data, i / num_frames)
-
-            # Step physics
-            for _ in range(1):
-                if control is not None:
-                    self.data.ctrl[:] = control
-                mujoco.mj_step(self.model, self.data)
-
-            # Render
-            mujoco.mj_forward(self.model, self.data)
-
-            # Update window
-            glfw.swap_buffers(window)
-
-            # Sleep for real-time
-            time.sleep(self.dt)
-
-        print(f"Animation complete: {num_frames} frames")
