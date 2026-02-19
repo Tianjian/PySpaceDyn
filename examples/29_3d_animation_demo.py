@@ -80,11 +80,12 @@ def demo_basic_animation():
         print("Viewer not available. Exiting.")
         return
 
-    print(f"\nAnimating solar deployment with far-end-first strategy...")
-    print("  - Far-end hinges (hinge2_3) unfold FIRST and FASTEST")
-    print("  - Middle hinges (hinge1_2) unfold with MEDIUM delay and speed")
+    print(f"\nAnimating solar deployment with far-end-first strategy (8 panels per wing)...")
+    print("  - Far-end hinges (hinge6_7) unfold FIRST and FASTEST")
+    print("  - Middle hinges (hinge3_4, hinge4_5, hinge5_6) unfold with MEDIUM delay and speed")
     print("  - Near-end hinges (hinge0_1) unfold LAST and SLOWEST")
     print("  - Deployment joints unfold LAST")
+    print("  - Total: 8 panels per wing (16 panels total) for extended solar array")
     print("\nClose the viewer window to stop early.")
     print("\n" + "="*60)
     print("TERMINAL COMMANDS (type in this terminal):")

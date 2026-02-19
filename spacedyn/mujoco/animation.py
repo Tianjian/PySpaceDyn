@@ -346,12 +346,24 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
                     hinge_idx = self._extract_hinge_index(joint_name)
                     if hinge_idx >= 0:
                         # Far-end hinges start FIRST with HIGHER speed
-                        # 2x speed
-                        # hinge0_1 (index 0): start_delay=40%, speed=1.6x (slowest, near body)
-                        # hinge1_2 (index 1): start_delay=20%, speed=2.4x (medium)
-                        # hinge2_3 (index 2): start_delay=0%,  speed=4.0x (fastest, far from body)
-                        start_delay = [0.4, 0.2, 0.0][hinge_idx]  # Delay before starting to unfold
-                        speed_factor = [1.6, 2.4, 4.0][hinge_idx]  # Speed multiplier (2x speed: 0.8*2, 1.2*2, 2.0*2)
+                        # 2x speed - expanded for 8 panels (7 hinges)
+                        # Linear gradient: near-end hinges delay more, far-end hinges start earlier
+                        # hinge0_1 (index 0): start_delay=54%, speed=1.0x (slowest, near body)
+                        # hinge1_2 (index 1): start_delay=45%, speed=1.5x
+                        # hinge2_3 (index 2): start_delay=36%, speed=2.0x
+                        # hinge3_4 (index 3): start_delay=27%, speed=2.5x
+                        # hinge4_5 (index 4): start_delay=18%, speed=3.0x
+                        # hinge5_6 (index 5): start_delay=9%,  speed=3.5x
+                        # hinge6_7 (index 6): start_delay=0%,  speed=4.0x (fastest, far from body)
+                        start_delays = [0.54, 0.45, 0.36, 0.27, 0.18, 0.09, 0.0]
+                        speed_factors = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
+                        if hinge_idx < len(start_delays):
+                            start_delay = start_delays[hinge_idx]
+                            speed_factor = speed_factors[hinge_idx]
+                        else:
+                            # Fallback for unexpected hinge indices
+                            start_delay = 0.0
+                            speed_factor = 4.0
 
                         if progress > start_delay:
                             effective_progress = (progress - start_delay) / (1.0 - start_delay)
@@ -398,9 +410,16 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
                 elif 'hinge' in joint_name.lower():
                     hinge_idx = self._extract_hinge_index(joint_name)
                     if hinge_idx >= 0:
-                        # 2x speed
-                        start_delay = [0.4, 0.2, 0.0][hinge_idx]
-                        speed_factor = [1.6, 2.4, 4.0][hinge_idx]
+                        # 2x speed - expanded for 8 panels (7 hinges)
+                        start_delays = [0.54, 0.45, 0.36, 0.27, 0.18, 0.09, 0.0]
+                        speed_factors = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
+                        if hinge_idx < len(start_delays):
+                            start_delay = start_delays[hinge_idx]
+                            speed_factor = speed_factors[hinge_idx]
+                        else:
+                            # Fallback for unexpected hinge indices
+                            start_delay = 0.0
+                            speed_factor = 4.0
 
                         if progress > start_delay:
                             effective_progress = (progress - start_delay) / (1.0 - start_delay)
@@ -449,12 +468,24 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
                         # Far-end hinges unfold FIRST with DELAY and SPEED
                         hinge_idx = self._extract_hinge_index(joint_name)
                         if hinge_idx >= 0:
-                            # 2x speed
-                            # hinge0_1 (index 0): start_delay=40%, speed=1.6x (slowest, near body)
-                            # hinge1_2 (index 1): start_delay=20%, speed=2.4x (medium)
-                            # hinge2_3 (index 2): start_delay=0%,  speed=4.0x (fastest, far from body)
-                            start_delay = [0.4, 0.2, 0.0][hinge_idx]
-                            speed_factor = [1.6, 2.4, 4.0][hinge_idx]
+                            # 2x speed - expanded for 8 panels (7 hinges)
+                            # Linear gradient: near-end hinges delay more, far-end hinges start earlier
+                            # hinge0_1 (index 0): start_delay=54%, speed=1.0x (slowest, near body)
+                            # hinge1_2 (index 1): start_delay=45%, speed=1.5x
+                            # hinge2_3 (index 2): start_delay=36%, speed=2.0x
+                            # hinge3_4 (index 3): start_delay=27%, speed=2.5x
+                            # hinge4_5 (index 4): start_delay=18%, speed=3.0x
+                            # hinge5_6 (index 5): start_delay=9%,  speed=3.5x
+                            # hinge6_7 (index 6): start_delay=0%,  speed=4.0x (fastest, far from body)
+                            start_delays = [0.54, 0.45, 0.36, 0.27, 0.18, 0.09, 0.0]
+                            speed_factors = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
+                            if hinge_idx < len(start_delays):
+                                start_delay = start_delays[hinge_idx]
+                                speed_factor = speed_factors[hinge_idx]
+                            else:
+                                # Fallback for unexpected hinge indices
+                                start_delay = 0.0
+                                speed_factor = 4.0
 
                             if progress > start_delay:
                                 effective_progress = (progress - start_delay) / (1.0 - start_delay)

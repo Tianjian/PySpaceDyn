@@ -443,7 +443,7 @@ def create_simple_solar_satellite(
     )
     
     # Wing configurations
-    # Each wing has 4 panels of 40cm x 20cm, hinged together
+    # Each wing has 8 panels of 40cm x 20cm, hinged together
     # Mount hinge on the 40cm long edge (along Z axis)
     # The 40cm edges run along Z axis at Y = +/-0.10
     # Left wing at [+0.05, +0.10, 0]
@@ -451,7 +451,7 @@ def create_simple_solar_satellite(
     left_wing = SolarWingConfig(
         position=np.array([0.05, 0.10, 0]),  # Left wing at [+0.05, +0.10, 0]
         axis="left",
-        num_panels=4,     # 4 panels hinged together
+        num_panels=8,     # 8 panels hinged together (expanded for extended solar array)
         panel_length=0.4,  # 40cm length (along Z axis)
         panel_width=0.2   # 20cm width
     ) if has_left_wing else None
@@ -459,7 +459,7 @@ def create_simple_solar_satellite(
     right_wing = SolarWingConfig(
         position=np.array([-0.05, -0.10, 0]),   # Right wing at [-0.05, -0.10, 0]
         axis="right",
-        num_panels=4,     # 4 panels hinged together
+        num_panels=8,     # 8 panels hinged together (expanded for extended solar array)
         panel_length=0.4,  # 40cm length (along Z axis)
         panel_width=0.2   # 20cm width
     ) if has_right_wing else None
@@ -516,7 +516,7 @@ def create_space_robot_with_solar_wings(
     left_wing = SolarWingConfig(
         position=np.array([0.05, 0.10, 0]),  # Left wing at [+0.05, +0.10, 0]
         axis="left",
-        num_panels=4,     # 4 panels hinged together
+        num_panels=8,     # 8 panels hinged together (expanded for extended solar array)
         panel_length=0.4,  # 40cm length (along Z axis)
         panel_width=0.2   # 20cm width
     ) if has_solar_wings else None
@@ -524,7 +524,7 @@ def create_space_robot_with_solar_wings(
     right_wing = SolarWingConfig(
         position=np.array([-0.05, -0.10, 0]),   # Right wing at [-0.05, -0.10, 0]
         axis="right",
-        num_panels=4,     # 4 panels hinged together
+        num_panels=8,     # 8 panels hinged together (expanded for extended solar array)
         panel_length=0.4,  # 40cm length (along Z axis)
         panel_width=0.2   # 20cm width
     ) if has_solar_wings else None
