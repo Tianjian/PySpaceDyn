@@ -194,14 +194,15 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
             if not wing.is_flexible:
                 for panel_idx in range(1, wing.num_panels):
                     hinge_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}"
-                    # Even-numbered hinges (hinge0_1, hinge2_3): start at 0 (folded)
-                    # Odd-numbered hinges (hinge1_2, hinge3_4): start at -π/2 or π/2 (folded opposite way)
+                    # Accordion folding: panels fold back and forth
+                    # Even hinges: -90° (fold one way)
+                    # Odd hinges: +90° (fold opposite way)
                     if (panel_idx - 1) % 2 == 0:
-                        # Even hinge: range [0, π/2], start at 0 (folded)
-                        initial_qpos[hinge_name] = 0.0
-                    else:
-                        # Odd hinge: range [-π/2, 0], start at -π/2 (folded)
+                        # Even hinge: start at -π/2 (folded)
                         initial_qpos[hinge_name] = -np.pi / 2
+                    else:
+                        # Odd hinge: start at π/2 (folded opposite)
+                        initial_qpos[hinge_name] = np.pi / 2
 
         # Store for later use in setting initial positions
         self.initial_joint_positions = initial_qpos
@@ -366,14 +367,13 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                 hinge_x_pos = -wing_direction * wing_config.panel_width / 2  # Near edge at ±0.1m
 
                 # Alternating hinge directions for "accordion" folding pattern
-                # Even-numbered hinges (hinge0_1, hinge2_3) rotate one way
-                # Odd-numbered hinges (hinge1_2, hinge3_4) rotate opposite way
+                # All hinges use the same range, with direction controlled by sign
                 fold_range = np.pi / 2  # 90 degrees
                 if (panel_idx - 1) % 2 == 0:
-                    # Even hinge: [0, π/2] - rotate one direction
+                    # Even hinge: [0, π/2] - positive rotation
                     range_str = f"0 {fold_range}"
                 else:
-                    # Odd hinge: [-π/2, 0] - rotate opposite direction
+                    # Odd hinge: [-π/2, 0] - negative rotation
                     range_str = f"-{fold_range} 0"
 
                 self.xml_parts.append(
