@@ -46,8 +46,8 @@ class SolarWingConfig:
     efficiency: float = 0.28
     specular_reflectance: float = 0.1
     diffuse_reflectance: float = 0.2
-    hinge_stiffness: float = 1000.0
-    hinge_damping: float = 10.0
+    hinge_stiffness: float = 5000.0  # Increased for better deployment force
+    hinge_damping: float = 5.0  # Reduced damping for faster deployment
 
     def get_total_mass(self) -> float:
         """Calculate total mass of wing assembly.
@@ -444,12 +444,12 @@ def create_simple_solar_satellite(
     
     # Wing configurations
     # Each wing has 4 panels of 40cm x 20cm, hinged together
-    # Mount hinge on the 40cm long edge at X = +/-0.05m (the edge of the 10cm x 40cm face)
-    # The 40cm edges run along Z axis at X = +/-0.05, Y = +/-0.10
-    # Left wing at X=-0.05, Y=-0.10 (front-left 40cm edge)
-    # Right wing at X=+0.05, Y=+0.10 (back-right 40cm edge)
+    # Mount hinge on the 40cm long edge (along Z axis)
+    # The 40cm edges run along Z axis at Y = +/-0.10
+    # Left wing at [+0.05, +0.10, 0]
+    # Right wing at [-0.05, -0.10, 0]
     left_wing = SolarWingConfig(
-        position=np.array([-0.05, -0.10, 0]),  # Mount on front-left 40cm edge (X=-0.05, Y=-0.10, Z=0)
+        position=np.array([0.05, 0.10, 0]),  # Left wing at [+0.05, +0.10, 0]
         axis="left",
         num_panels=4,     # 4 panels hinged together
         panel_length=0.4,  # 40cm length (along Z axis)
@@ -457,7 +457,7 @@ def create_simple_solar_satellite(
     ) if has_left_wing else None
 
     right_wing = SolarWingConfig(
-        position=np.array([0.05, 0.10, 0]),   # Mount on back-right 40cm edge (X=+0.05, Y=+0.10, Z=0)
+        position=np.array([-0.05, -0.10, 0]),   # Right wing at [-0.05, -0.10, 0]
         axis="right",
         num_panels=4,     # 4 panels hinged together
         panel_length=0.4,  # 40cm length (along Z axis)
@@ -510,11 +510,11 @@ def create_space_robot_with_solar_wings(
     
     # Solar wings
     # Body dimensions: 10cm (X) × 20cm (Y) × 40cm (Z)
-    # The 40cm edges are along Z axis at the 4 corners: (±0.05, ±0.10)
-    # Wings mount on two opposite 40cm edges
-    # Left wing at (-0.05, -0.10, 0), right wing at (0.05, 0.10, 0)
+    # The 40cm edges are along Z axis at Y = +/-0.10
+    # Left wing at [+0.05, +0.10, 0]
+    # Right wing at [-0.05, -0.10, 0]
     left_wing = SolarWingConfig(
-        position=np.array([-0.05, -0.10, 0]),  # Mount on front-left 40cm edge
+        position=np.array([0.05, 0.10, 0]),  # Left wing at [+0.05, +0.10, 0]
         axis="left",
         num_panels=4,     # 4 panels hinged together
         panel_length=0.4,  # 40cm length (along Z axis)
@@ -522,7 +522,7 @@ def create_space_robot_with_solar_wings(
     ) if has_solar_wings else None
 
     right_wing = SolarWingConfig(
-        position=np.array([0.05, 0.10, 0]),   # Mount on back-right 40cm edge
+        position=np.array([-0.05, -0.10, 0]),   # Right wing at [-0.05, -0.10, 0]
         axis="right",
         num_panels=4,     # 4 panels hinged together
         panel_length=0.4,  # 40cm length (along Z axis)

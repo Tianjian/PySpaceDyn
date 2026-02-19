@@ -164,18 +164,25 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         self.xml_parts.append('  <actuator>')
 
         # Deployment actuators using motor type
+        # Increase gear ratio for stronger deployment force
         for i, wing in enumerate(self.satellite_config):
             wing_name = f"solar_wing_{wing.axis}_{i}"
+
+            # Deployment joint actuator - needs strong initial force
             actuator_name = f"{wing_name}_deployment_act"
             joint_name = f"{wing_name}_deployment"
-            self.xml_parts.append(f'    <motor name="{actuator_name}" gear="{wing.hinge_stiffness}" ctrllimited="true" ctrlrange="-{wing.hinge_stiffness} {wing.hinge_stiffness}" joint="{joint_name}" />')
+            deployment_force = wing.hinge_stiffness * 2.0  # Double force for deployment
+            self.xml_parts.append(f'    <motor name="{actuator_name}" gear="{deployment_force}" ctrllimited="true" ctrlrange="-{deployment_force} {deployment_force}" joint="{joint_name}" />')
 
             # Add actuators for inter-panel hinges (for rigid wings)
+            # These need to overcome the accordion fold "locking"
             if not wing.is_flexible:
                 for panel_idx in range(1, wing.num_panels):
                     hinge_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}"
                     actuator_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}_act"
-                    self.xml_parts.append(f'    <motor name="{actuator_name}" gear="{wing.hinge_stiffness}" ctrllimited="true" ctrlrange="-{wing.hinge_stiffness} {wing.hinge_stiffness}" joint="{hinge_name}" />')
+                    # Hinge actuators need even more force to unfold 180° folds
+                    hinge_force = wing.hinge_stiffness * 3.0  # Triple force for hinges
+                    self.xml_parts.append(f'    <motor name="{actuator_name}" gear="{hinge_force}" ctrllimited="true" ctrlrange="-{hinge_force} {hinge_force}" joint="{hinge_name}" />')
 
         self.xml_parts.append('  </actuator>')
 
@@ -194,10 +201,15 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
             if not wing.is_flexible:
                 for panel_idx in range(1, wing.num_panels):
                     hinge_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}"
-                    # True accordion folding with 180-degree back-folding:
-                    # All hinges fold to 180° (π rad) to create parallel stacking
-                    # This folds each panel back onto the previous one
-                    initial_qpos[hinge_name] = np.pi  # 180° - fully folded back
+                    # True accordion folding with alternating directions:
+                    # Even hinges (hinge0_1, hinge2_3): range [0, π] → fold to +π
+                    # Odd hinges (hinge1_2): range [-π, 0] → fold to -π
+                    if (panel_idx - 1) % 2 == 0:
+                        # Even hinge: positive direction
+                        initial_qpos[hinge_name] = np.pi  # +180°
+                    else:
+                        # Odd hinge: negative direction
+                        initial_qpos[hinge_name] = -np.pi  # -180°
 
         # Store for later use in setting initial positions
         self.initial_joint_positions = initial_qpos
@@ -215,8 +227,14 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         self.xml_parts.append(f'      <!-- Solar Wing ({wing_config.axis}) -->')
 
         # Deployment hinge at the 40cm long edge (Z-axis)
-        # Wing body is positioned at the body surface (Y=±0.10 face, 40cm edge runs along Z)
-        self.xml_parts.append(f'      <body name="{wing_name}" pos="{wing_config.position[0]} {wing_config.position[1]} {wing_config.position[2]}">')
+        # Wing body is positioned at the body surface
+        # For folded state (accordion), panels should lie parallel to body surface (along X-Y plane)
+        # The mount position is adjusted so that when folded, panels wrap around the 40cm body edge
+        # Position offset to align panel edge with body edge when folded
+        mount_pos_x = wing_config.position[0]
+        mount_pos_y = wing_config.position[1]
+        mount_pos_z = wing_config.position[2]
+        self.xml_parts.append(f'      <body name="{wing_name}" pos="{mount_pos_x} {mount_pos_y} {mount_pos_z}">')
 
         # Determine direction for panel extension
         wing_direction = -1 if wing_config.axis == "left" else 1
@@ -226,7 +244,9 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         # Joint position is at the wing body origin (no pos specified = origin)
         # This is where Panel0's near edge will connect
         axis_str = "0 0 1"
-        self.xml_parts.append(f'        <joint name="{wing_name}_deployment" type="hinge" axis="{axis_str}" limited="true" range="{wing_config.deployment_angle} {wing_config.max_deployment_angle}" damping="{wing_config.hinge_damping}" />')
+        # Reduced damping for deployment joint to allow faster initial movement
+        deployment_damping = wing_config.hinge_damping * 0.3  # Low damping for quick start
+        self.xml_parts.append(f'        <joint name="{wing_name}_deployment" type="hinge" axis="{axis_str}" limited="true" range="{wing_config.deployment_angle} {wing_config.max_deployment_angle}" damping="{deployment_damping}" />')
 
         # Add panel geometry
         if wing_config.is_flexible:
@@ -295,10 +315,16 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         Add rigid solar wing with hinged multi-panel structure.
 
         Each panel is connected by hinges at the 40cm long edge (along Z axis).
-        The 20cm short edge (along Y axis) does NOT have hinges.
+        The 20cm short edge (along X axis) is perpendicular to deployment direction.
 
         Panels are nested: Panel0 -> Panel1 -> Panel2 -> Panel3 (chain structure)
         Each panel is a child of the previous panel.
+
+        IMPORTANT: For folded state (accordion), panels should wrap around the body's 40cm edge.
+        - panel_length = 40cm (long edge, along Z axis - the hinge axis)
+        - panel_width = 20cm (short edge, along X axis - perpendicular to body surface)
+        - When folded (deployment angle = 0), panels extend in Y direction (along body surface)
+        - When deployed (deployment angle = 90°), panels extend perpendicular to body (in X direction)
 
         Args:
             wing_config: Solar wing configuration
@@ -308,58 +334,68 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         total_mass = wing_config.get_total_mass()
         panel_mass = total_mass / wing_config.num_panels
 
-        # Panel dimensions: panel_length=40cm (long edge along Z), panel_width=20cm (short edge along X)
-        # Hinges are at the 40cm edges (Z-axis edges connect panels)
-        # Each panel:
-        #   X from -0.1 to +0.1 (20cm width - perpendicular to body when deployed)
-        #   Y from -0.01 to +0.01 (2cm thickness - thin dimension)
-        #   Z from -0.2 to +0.2 (40cm length - along hinge axis)
+        # Panel dimensions:
+        #   panel_length = 40cm (along Z axis - hinge axis, this is the LONG edge)
+        #   panel_width = 20cm (along X axis - perpendicular to body when deployed)
+        #   panel_thickness = 2cm (along Y axis - thin dimension)
         #
-        # Wing deployment is around Z axis (hinge along 40cm edge on Y=±0.10 face)
-        # Panels extend outward from body in X direction
-        # Left wing (at Y=-0.10): extends toward -X, Right wing (at Y=+0.10): extends toward +X
+        # Satellite body: 10cm(x) × 20cm(y) × 40cm(z)
+        # Wings mount on the 40cm edges (along Z) at Y = ±0.10
+        #
+        # Folded state (accordion): panels wrap around the 40cm body edge
+        #   - Deployment angle = 0
+        #   - Panels extend in Y direction (parallel to body surface)
+        #   - Left wing at Y=-0.10 extends toward negative Y
+        #   - Right wing at Y=+0.10 extends toward positive Y
+        #
+        # Deployed state:
+        #   - Deployment angle = 90° (π/2)
+        #   - Panels extend perpendicular to body in X direction
+        #   - Left wing extends toward negative X
+        #   - Right wing extends toward positive X
 
-        # Determine extension direction based on wing axis
-        wing_direction = -1 if wing_config.axis == "left" else 1
+        # Wing direction for deployment: left extends in -Y when folded, -X when deployed
+        # This is handled by the deployment joint rotation around Z axis
+        # We need to set initial positions correctly for folded state
 
         # Build nested structure: Panel0 is child of wing, Panel1 is child of Panel0, etc.
         for panel_idx in range(wing_config.num_panels):
             panel_name = f"{wing_name}_panel{panel_idx}"
 
-            # Position relative to parent body
-            # Panel geom extends:
-            #   X: ±0.1 (20cm width - perpendicular to body when deployed)
-            #   Y: ±0.01 (2cm thickness - thin dimension)
-            #   Z: ±0.2 (40cm length - along hinge axis)
-            # Panels deploy in X direction, hinge along Z axis
+            # For folded state, panels extend in Y direction (parallel to body surface)
+            # This makes them wrap around the 40cm body edge compactly
             if panel_idx == 0:
                 # Panel0: parent is the wing body
-                # Panel0's near edge at X=-0.1 should be at the deployment hinge (X=0 in wing body)
-                # So Panel0 center should be at X = wing_direction * 0.1
-                x_pos = wing_direction * wing_config.panel_width / 2  # X = ±0.1
-                y_pos = 0
+                # Panel0's near edge at Y=0 should be at the deployment hinge
+                # Panel extends in Y direction: left wing to -Y, right wing to +Y
+                # Panel width (20cm) is along X axis, so half-width is 0.1m
+                # Panel length (40cm) is along Z axis, so half-length is 0.2m
+                # In folded state, panel extends in Y direction
+                # Center position at Y = wing_direction * panel_width/2 = ±0.1m
+                wing_direction = -1 if wing_config.axis == "left" else 1
+                x_pos = 0  # Center on the hinge line
+                y_pos = wing_direction * wing_config.panel_width / 2  # ±0.1m
                 z_pos = 0
             else:
                 # Panel1-3: parent is the previous panel
-                # Parent's far edge is at X = wing_direction * 0.2 from parent's center (0.1 to edge + 0.1 width)
+                # Parent's far edge is at Y = wing_direction * panel_width from parent's center
                 # This panel's near edge should connect to parent's far edge
-                # So position this panel at wing_direction * 0.2
-                x_pos = wing_direction * wing_config.panel_width  # X = ±0.2
-                y_pos = 0
+                wing_direction = -1 if wing_config.axis == "left" else 1
+                x_pos = 0
+                y_pos = wing_direction * wing_config.panel_width  # ±0.2m
                 z_pos = 0
 
             # Determine indentation based on nesting depth
-            # wing body is at 6 spaces, so panels start at 8 spaces
             indent = '        ' + '  ' * panel_idx
             self.xml_parts.append(f'{indent}<body name="{panel_name}" pos="{x_pos} {y_pos} {z_pos}">')
 
             # Add hinge joint (except for Panel0 which uses deployment joint from parent)
             if panel_idx > 0:
                 hinge_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}"
-                # Hinge is along the panel length (Z axis, 40cm edge, which matches the deployment hinge axis)
-                # Hinge position: at the NEAR edge of THIS panel (where it connects to parent)
-                # This panel's near edge is at X = -wing_direction * 0.1 (relative to panel center)
-                hinge_x_pos = -wing_direction * wing_config.panel_width / 2  # Near edge at ±0.1m
+                # Hinge is along the panel length (Z axis, 40cm edge)
+                # Hinge position: at the NEAR edge of THIS panel (in Y direction for folded state)
+                wing_direction = -1 if wing_config.axis == "left" else 1
+                hinge_y_pos = -wing_direction * wing_config.panel_width / 2  # Near edge at ∓0.1m
 
                 # Alternating hinge directions for "accordion" folding pattern
                 # Support 180-degree rotation for true compact stacking
@@ -371,15 +407,17 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                     # Odd hinge: [-π, 0] - negative rotation down to -180°
                     range_str = f"-{fold_range} 0"
 
+                # Reduced damping for faster deployment (hinges have less damping than deployment)
+                hinge_damping = wing_config.hinge_damping * 0.5  # Half the damping for hinges
                 self.xml_parts.append(
-                    f'{indent}  <joint name="{hinge_name}" type="hinge" pos="{hinge_x_pos} 0 0" axis="0 0 1" '
+                    f'{indent}  <joint name="{hinge_name}" type="hinge" pos="0 {hinge_y_pos} 0" axis="0 0 1" '
                     f'limited="true" range="{range_str}" '
-                    f'damping="{wing_config.hinge_damping}" />'
+                    f'damping="{hinge_damping}" />'
                 )
 
-            # Panel geometry: size=(width/2, thickness/2, length/2)
-            # X: 20cm (width - perpendicular to body when deployed)
-            # Y: 2cm (thickness - thin dimension)
+            # Panel geometry: size=(thickness/2, width/2, length/2)
+            # X: 2cm (thickness - thin dimension)
+            # Y: 20cm (width - along deployment direction when folded)
             # Z: 40cm (length - along hinge axis)
             # Use purple for right wing, blue for left wing
             if wing_config.axis == "right":
@@ -391,7 +429,7 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
 
             self.xml_parts.append(
                 f'{indent}  <geom name="{panel_name}_geom" type="box" '
-                f'size="{wing_config.panel_width/2} {wing_config.panel_thickness/2} {wing_config.panel_length/2}" '
+                f'size="{wing_config.panel_thickness/2} {wing_config.panel_width/2} {wing_config.panel_length/2}" '
                 f'mass="{panel_mass}" material="solar_mat" rgba="{rgba}" />'
             )
 
