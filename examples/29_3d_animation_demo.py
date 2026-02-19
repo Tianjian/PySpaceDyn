@@ -20,9 +20,9 @@ from spacedyn.mujoco import (
 
 
 def demo_basic_animation():
-    """Demo 1: Basic animation with manual control."""
+    """Demo 1: Basic animation with solar deployment (far-end-first strategy)."""
     print("\n" + "="*60)
-    print("Demo 1: Basic 3D Animation")
+    print("Demo 1: Basic 3D Animation with Solar Deployment")
     print("="*60)
 
     # Create a simple satellite with wings
@@ -35,58 +35,71 @@ def demo_basic_animation():
     # Build MuJoCo model
     model, data = create_mujoco_model_from_satellite(satellite)
 
+    # Identify wing joint indices
+    wing_indices = {'left': [], 'right': []}
+    for i in range(model.njnt):
+        joint_name = model.names[model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
+        if 'left' in joint_name.lower() and 'wing' in joint_name.lower():
+            wing_indices['left'].append(i)
+        elif 'right' in joint_name.lower() and 'wing' in joint_name.lower():
+            wing_indices['right'].append(i)
+
     # Define initial state callback for restart
     def reset_to_folded_state():
         """Reset solar wings to folded state."""
         # Deployment joints: 0 (stowed against body)
+        # Hinge joints: alternating ±π (180°) for accordion stacking
         for i in range(model.njnt):
             joint_name = model.names[model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
             if 'deployment' in joint_name.lower():
                 data.qpos[model.jnt_qposadr[i]] = 0.0
             elif 'hinge' in joint_name.lower():
-                # Alternating fold pattern
-                hinge_num = int(joint_name.split('hinge')[-1].split('_')[0])
-                if hinge_num % 2 == 0:
-                    data.qpos[model.jnt_qposadr[i]] = -np.pi / 2  # -90°
-                else:
-                    data.qpos[model.jnt_qposadr[i]] = np.pi / 2  # +90°
+                # Hinge joints: check range to determine direction
+                joint_idx = i
+                if model.jnt_limited[joint_idx]:
+                    jnt_range = model.jnt_range[joint_idx]
+                    min_val = jnt_range[0]
+                    max_val = jnt_range[1]
+                    if max_val > 0:
+                        # Positive range [0, π]: fold to +π
+                        data.qpos[model.jnt_qposadr[i]] = np.pi
+                    else:
+                        # Negative range [-π, 0]: fold to -π
+                        data.qpos[model.jnt_qposadr[i]] = -np.pi
         mujoco.mj_forward(model, data)
 
-    # Create animator with restart support
-    animator = create_spacecraft_animator(
-        model, data,
-        fps=30,
-        mode="basic",
-        interactive=True,
-        initial_state_callback=reset_to_folded_state
-    )
+    # Use SolarDeploymentAnimator for far-end-first deployment
+    from spacedyn.mujoco import SolarDeploymentAnimator
+    import mujoco
+    animator = SolarDeploymentAnimator(model, data, wing_indices=wing_indices, fps=30)
+    animator.initial_state_callback = reset_to_folded_state
+    animator._store_initial_state()
 
     # Launch viewer
     if not animator.launch_viewer():
         print("Viewer not available. Exiting.")
         return
 
-    # Animate for 100 seconds
-    duration = 100.0
-
-    def control_callback(data, time_progress):
-        """Control callback for animation."""
-        # Gentle rotation
-        return np.sin(time_progress * 2 * np.pi) * 0.1
-
-    print(f"\nAnimating for {duration}s...")
-    print("Close the viewer window to stop early.")
+    print(f"\nAnimating solar deployment with far-end-first strategy...")
+    print("  - Far-end hinges (hinge2_3) unfold FIRST and FASTEST")
+    print("  - Middle hinges (hinge1_2) unfold with MEDIUM delay and speed")
+    print("  - Near-end hinges (hinge0_1) unfold LAST and SLOWEST")
+    print("  - Deployment joints unfold LAST")
+    print("\nClose the viewer window to stop early.")
     print("\n" + "="*60)
     print("TERMINAL COMMANDS (type in this terminal):")
-    print("  'r' or 'restart' - Restart animation to folded state")
-    print("  'q' or 'quit'   - Stop animation early")
+    print("  'r' or 'restart' - Restart deployment to folded state")
+    print("  'q' or 'quit'   - Stop deployment early")
     print("="*60)
 
     try:
-        animator.animate_sequence(
-            duration=duration,
-            control_callback=control_callback,
-            enable_restart=True
+        # Animate deployment with far-end-first strategy (5x longer duration, 50% speed)
+        animator.animate_deployment(
+            duration=50.0,  # 5x longer (10.0 * 5)
+            left_target=np.pi / 2,  # 90° deployment
+            right_target=np.pi / 2,  # 90° deployment
+            sequential=False,  # Simultaneous deployment
+            delay=5.0  # 5x longer (1.0 * 5)
         )
     except KeyboardInterrupt:
         print("\nAnimation interrupted by user")
@@ -114,17 +127,24 @@ def demo_solar_deployment():
     def reset_to_folded_state():
         """Reset solar wings to folded state."""
         # Deployment joints: 0 (stowed against body)
+        # Hinge joints: alternating ±π (180°) for accordion stacking
         for i in range(model.njnt):
             joint_name = model.names[model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
             if 'deployment' in joint_name.lower():
                 data.qpos[model.jnt_qposadr[i]] = 0.0
             elif 'hinge' in joint_name.lower():
-                # Alternating fold pattern
-                hinge_num = int(joint_name.split('hinge')[-1].split('_')[0])
-                if hinge_num % 2 == 0:
-                    data.qpos[model.jnt_qposadr[i]] = -np.pi / 2  # -90°
-                else:
-                    data.qpos[model.jnt_qposadr[i]] = np.pi / 2  # +90°
+                # Hinge joints: check range to determine direction
+                joint_idx = i
+                if model.jnt_limited[joint_idx]:
+                    jnt_range = model.jnt_range[joint_idx]
+                    min_val = jnt_range[0]
+                    max_val = jnt_range[1]
+                    if max_val > 0:
+                        # Positive range [0, π]: fold to +π
+                        data.qpos[model.jnt_qposadr[i]] = np.pi
+                    else:
+                        # Negative range [-π, 0]: fold to -π
+                        data.qpos[model.jnt_qposadr[i]] = -np.pi
         mujoco.mj_forward(model, data)
 
     # Identify wing joint indices
@@ -168,13 +188,13 @@ def demo_solar_deployment():
     print("="*60)
 
     try:
-        # Animate deployment
+        # Animate deployment (max deployment angle is 90° / π/2) - 5x longer duration, 50% speed
         animator.animate_deployment(
-            duration=15.0,
-            left_target=np.pi,
-            right_target=np.pi,
+            duration=75.0,  # 5x longer (15.0 * 5)
+            left_target=np.pi / 2,  # 90° - within joint range [0, 90°]
+            right_target=np.pi / 2,  # 90° - within joint range [0, 90°]
             sequential=sequential,
-            delay=2.0
+            delay=10.0  # 5x longer (2.0 * 5)
         )
     except KeyboardInterrupt:
         print("\nAnimation interrupted by user")

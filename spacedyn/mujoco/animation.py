@@ -292,13 +292,13 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
         """
         self.target_angles = {'left': left_target, 'right': right_target}
         num_frames = int(duration * self.fps)
-        
+
         print(f"\nAnimating solar deployment:")
         print(f"  Duration: {duration}s")
         print(f"  Left target: {np.degrees(left_target):.1f}°")
         print(f"  Right target: {np.degrees(right_target):.1f}°")
         print(f"  Sequential: {sequential}")
-        
+
         if sequential:
             self._animate_sequential_deployment(
                 num_frames, left_target, right_target, delay
@@ -307,7 +307,10 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
             self._animate_simultaneous_deployment(
                 num_frames, left_target, right_target
             )
-        
+
+        # Apply high damping after deployment to prevent backlash
+        self._apply_lock_damping()
+
         print("Deployment animation complete!")
     
     def _animate_sequential_deployment(
@@ -317,39 +320,107 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
         right_target: float,
         delay: float
     ):
-        """Animate sequential wing deployment."""
+        """Animate sequential wing deployment with far-end-first unfolding."""
         delay_frames = int(delay * self.fps)
         left_frames = num_frames // 2
         right_frames = num_frames - left_frames - delay_frames
-        
+
         # Deploy left wing
         print(f"  Deploying left wing...")
         for i in range(left_frames):
             progress = i / left_frames
-            angle = self._smooth_step(progress) * left_target
-            
+
+            # Set joint positions with far-end-first strategy
             for j in self.wing_indices['left']:
-                self.data.qpos[j] = angle
-            
+                qpos_idx = self.model.jnt_qposadr[j]
+                joint_name = self.model.names[self.model.name_jntadr[j]:].split(b'\x00')[0].decode('utf-8')
+
+                if 'deployment' in joint_name.lower():
+                    # Deployment joint: 0° → target_angle
+                    # Deployment joint unfolds LAST (slowest)
+                    # 2x speed - clamp to [0, 1] to avoid reverse motion
+                    deploy_progress = self._smooth_step(min(1.0, progress * 2.0))
+                    self.data.qpos[qpos_idx] = deploy_progress * left_target
+                elif 'hinge' in joint_name.lower():
+                    # Extract hinge number to determine speed and start delay
+                    hinge_idx = self._extract_hinge_index(joint_name)
+                    if hinge_idx >= 0:
+                        # Far-end hinges start FIRST with HIGHER speed
+                        # 2x speed
+                        # hinge0_1 (index 0): start_delay=40%, speed=1.6x (slowest, near body)
+                        # hinge1_2 (index 1): start_delay=20%, speed=2.4x (medium)
+                        # hinge2_3 (index 2): start_delay=0%,  speed=4.0x (fastest, far from body)
+                        start_delay = [0.4, 0.2, 0.0][hinge_idx]  # Delay before starting to unfold
+                        speed_factor = [1.6, 2.4, 4.0][hinge_idx]  # Speed multiplier (2x speed: 0.8*2, 1.2*2, 2.0*2)
+
+                        if progress > start_delay:
+                            effective_progress = (progress - start_delay) / (1.0 - start_delay)
+                            hinge_progress = min(1.0, effective_progress * speed_factor)
+                        else:
+                            hinge_progress = 0.0  # Not started yet
+
+                        joint_idx = j
+                        if self.model.jnt_limited[joint_idx]:
+                            jnt_range = self.model.jnt_range[joint_idx]
+                            max_val = jnt_range[1]
+                            if max_val > 0:
+                                self.data.qpos[qpos_idx] = (1 - self._smooth_step(hinge_progress)) * np.pi
+                            else:
+                                self.data.qpos[qpos_idx] = (1 - self._smooth_step(hinge_progress)) * (-np.pi)
+
+            mujoco.mj_forward(self.model, self.data)
             self.deployment_progress = progress * 0.5
-            self.step_animation()
-        
+            self.render_frame()
+            time.sleep(self.dt)
+
         # Delay
         print(f"  Waiting {delay}s...")
         for i in range(delay_frames):
-            self.step_animation()
-        
+            mujoco.mj_forward(self.model, self.data)
+            self.render_frame()
+            time.sleep(self.dt)
+
         # Deploy right wing
         print(f"  Deploying right wing...")
         for i in range(right_frames):
             progress = i / right_frames
-            angle = self._smooth_step(progress) * right_target
-            
+
+            # Set joint positions with far-end-first strategy
             for j in self.wing_indices['right']:
-                self.data.qpos[j] = angle
-            
+                qpos_idx = self.model.jnt_qposadr[j]
+                joint_name = self.model.names[self.model.name_jntadr[j]:].split(b'\x00')[0].decode('utf-8')
+
+                if 'deployment' in joint_name.lower():
+                    # Deployment joint unfolds LAST (slowest)
+                    # 2x speed - clamp to [0, 1] to avoid reverse motion
+                    deploy_progress = self._smooth_step(min(1.0, progress * 2.0))
+                    self.data.qpos[qpos_idx] = deploy_progress * right_target
+                elif 'hinge' in joint_name.lower():
+                    hinge_idx = self._extract_hinge_index(joint_name)
+                    if hinge_idx >= 0:
+                        # 2x speed
+                        start_delay = [0.4, 0.2, 0.0][hinge_idx]
+                        speed_factor = [1.6, 2.4, 4.0][hinge_idx]
+
+                        if progress > start_delay:
+                            effective_progress = (progress - start_delay) / (1.0 - start_delay)
+                            hinge_progress = min(1.0, effective_progress * speed_factor)
+                        else:
+                            hinge_progress = 0.0
+
+                        joint_idx = j
+                        if self.model.jnt_limited[joint_idx]:
+                            jnt_range = self.model.jnt_range[joint_idx]
+                            max_val = jnt_range[1]
+                            if max_val > 0:
+                                self.data.qpos[qpos_idx] = (1 - self._smooth_step(hinge_progress)) * np.pi
+                            else:
+                                self.data.qpos[qpos_idx] = (1 - self._smooth_step(hinge_progress)) * (-np.pi)
+
+            mujoco.mj_forward(self.model, self.data)
             self.deployment_progress = 0.5 + progress * 0.5
-            self.step_animation()
+            self.render_frame()
+            time.sleep(self.dt)
     
     def _animate_simultaneous_deployment(
         self,
@@ -357,28 +428,134 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
         left_target: float,
         right_target: float
     ):
-        """Animate simultaneous wing deployment."""
+        """Animate simultaneous wing deployment with far-end-first unfolding."""
         print(f"  Deploying both wings simultaneously...")
-        
+
         for i in range(num_frames):
             progress = i / num_frames
-            smooth_progress = self._smooth_step(progress)
-            
-            left_angle = smooth_progress * left_target
-            right_angle = smooth_progress * right_target
-            
-            for j in self.wing_indices['left']:
-                self.data.qpos[j] = left_angle
-            for j in self.wing_indices['right']:
-                self.data.qpos[j] = right_angle
-            
+
+            # Deploy both wings with far-end-first strategy
+            for wing_side, target in [('left', left_target), ('right', right_target)]:
+                for j in self.wing_indices[wing_side]:
+                    qpos_idx = self.model.jnt_qposadr[j]
+                    joint_name = self.model.names[self.model.name_jntadr[j]:].split(b'\x00')[0].decode('utf-8')
+
+                    if 'deployment' in joint_name.lower():
+                        # Deployment joint unfolds LAST (slowest)
+                        # 2x speed - clamp to [0, 1] to avoid reverse motion
+                        deploy_progress = self._smooth_step(min(1.0, progress * 2.0))
+                        self.data.qpos[qpos_idx] = deploy_progress * target
+                    elif 'hinge' in joint_name.lower():
+                        # Far-end hinges unfold FIRST with DELAY and SPEED
+                        hinge_idx = self._extract_hinge_index(joint_name)
+                        if hinge_idx >= 0:
+                            # 2x speed
+                            # hinge0_1 (index 0): start_delay=40%, speed=1.6x (slowest, near body)
+                            # hinge1_2 (index 1): start_delay=20%, speed=2.4x (medium)
+                            # hinge2_3 (index 2): start_delay=0%,  speed=4.0x (fastest, far from body)
+                            start_delay = [0.4, 0.2, 0.0][hinge_idx]
+                            speed_factor = [1.6, 2.4, 4.0][hinge_idx]
+
+                            if progress > start_delay:
+                                effective_progress = (progress - start_delay) / (1.0 - start_delay)
+                                hinge_progress = min(1.0, effective_progress * speed_factor)
+                            else:
+                                hinge_progress = 0.0
+
+                            joint_idx = j
+                            if self.model.jnt_limited[joint_idx]:
+                                jnt_range = self.model.jnt_range[joint_idx]
+                                max_val = jnt_range[1]
+                                if max_val > 0:
+                                    self.data.qpos[qpos_idx] = (1 - self._smooth_step(hinge_progress)) * np.pi
+                                else:
+                                    self.data.qpos[qpos_idx] = (1 - self._smooth_step(hinge_progress)) * (-np.pi)
+
+            mujoco.mj_forward(self.model, self.data)
             self.deployment_progress = progress
-            self.step_animation()
+            self.render_frame()
+            time.sleep(self.dt)
     
+    def _apply_lock_damping(self):
+        """Apply high damping to all wing joints to prevent backlash after deployment."""
+        print("  Applying high damping to prevent backlash...")
+
+        # Lock damping for wing joints - increased for stronger lock
+        lock_damping = 2000.0  # Very high damping to lock joints in place
+
+        locked_joints = []
+        for wing_side in ['left', 'right']:
+            for j in self.wing_indices[wing_side]:
+                joint_name = self.model.names[self.model.name_jntadr[j]:].split(b'\x00')[0].decode('utf-8')
+
+                # Apply high damping to all wing joints (mount, deployment, hinge) to prevent backlash
+                dof_idx = self.model.jnt_dofadr[j]
+                self.model.dof_damping[dof_idx] = lock_damping
+                locked_joints.append(f"{joint_name} (dof={dof_idx}, damping={lock_damping})")
+
+        print(f"  Locking {len(locked_joints)} joints:")
+        for j_info in locked_joints:
+            print(f"    - {j_info}")
+        print(f"  Joint damping set to {lock_damping:.1f} Nm·s/rad")
+
+        # Lock deployment joints to target angle (one-way lock: prevent reverse rotation)
+        # Get target angles from current qpos (deployment should be at target)
+        print("  Locking deployment joints to prevent reverse rotation...")
+        for wing_side in ['left', 'right']:
+            for j in self.wing_indices[wing_side]:
+                joint_name = self.model.names[self.model.name_jntadr[j]:].split(b'\x00')[0].decode('utf-8')
+                if 'deployment' in joint_name.lower():
+                    # Get current position (should be at target)
+                    qpos_idx = self.model.jnt_qposadr[j]
+                    current_angle = self.data.qpos[qpos_idx]
+
+                    # Lock joint to very narrow range around current angle (prevent reverse motion)
+                    # This creates a one-way ratchet effect: joint can only move forward during deployment,
+                    # then gets locked in place
+                    if self.model.jnt_limited[j]:
+                        lock_range = 0.001  # Very narrow range (~0.06°)
+                        min_angle = max(0.0, current_angle - lock_range / 2)
+                        max_angle = min(self.model.jnt_range[j][1], current_angle + lock_range / 2)
+                        self.model.jnt_range[j] = [min_angle, max_angle]
+                        print(f"    - {joint_name}: locked to [{min_angle:.4f}, {max_angle:.4f}] rad (~{np.degrees(min_angle):.2f}° to {np.degrees(max_angle):.2f}°)")
+
+        print("  Deployment joints locked (one-way ratchet engaged)")
+
     @staticmethod
     def _smooth_step(t: float) -> float:
         """Smooth S-curve interpolation."""
         return t * t * (3 - 2 * t)
+
+    @staticmethod
+    def _extract_hinge_index(joint_name: str) -> int:
+        """
+        Extract hinge index from joint name.
+
+        Joint name format: solar_wing_{side}_0_hinge{i}_{i+1}
+        Returns hinge index (0, 1, 2, ...) or -1 if not found.
+
+        Args:
+            joint_name: Joint name string
+
+        Returns:
+            Hinge index (0 = nearest to body, higher = farther)
+        """
+        if 'hinge' not in joint_name.lower():
+            return -1
+
+        # Extract numbers from hinge name
+        # Format: hinge0_1, hinge1_2, hinge2_3, hinge3_4
+        parts = joint_name.split('_')
+        for i, part in enumerate(parts):
+            if part.startswith('hinge'):
+                # Get the first number after 'hinge'
+                hinge_part = part[5:]  # Remove 'hinge'
+                if hinge_part.isdigit():
+                    return int(hinge_part)
+                # Try next part if it's a number
+                if i + 1 < len(parts) and parts[i + 1].isdigit():
+                    return int(parts[i + 1])
+        return -1
 
 
 class ManipulatorAnimator(MuJoCoAnimator):
