@@ -61,33 +61,36 @@ class MujocoModelBuilder:
     def _build_xml(self) -> str:
         """
         Build complete MuJoCo XML string.
-        
+
         Returns:
             Complete MuJoCo XML as string
         """
         self.xml_parts = []
-        
+
         # XML header
         self._add_header()
-        
+
         # Compiler options
         self._add_compiler()
-        
+
         # Options
         self._add_options()
-        
+
         # Assets (materials, textures)
         self._add_assets()
-        
+
         # Default settings
         self._add_defaults()
-        
+
+        # Visual settings (camera)
+        self._add_visual()
+
         # World body
         self._add_world()
-        
+
         # Close tag
         self._close_mujoco()
-        
+
         return '\n'.join(self.xml_parts)
     
     def _add_header(self):
@@ -120,6 +123,13 @@ class MujocoModelBuilder:
         self.xml_parts.append('    <geom material="link_mat" friction="0.5 0.5 0.1"/>')
         self.xml_parts.append('    <joint limited="true" damping="0.01" armature="0.01"/>')
         self.xml_parts.append('  </default>')
+
+    def _add_visual(self):
+        """Add visual settings for better rendering."""
+        self.xml_parts.append('  <visual>')
+        self.xml_parts.append('    <scale framelength="0.2"/>')
+        self.xml_parts.append('    <global offwidth="1920" offheight="1080"/>')
+        self.xml_parts.append('  </visual>')
     
     def _add_world(self):
         """Add world body and robot structure."""

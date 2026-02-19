@@ -101,12 +101,13 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         for i, wing in enumerate(self.satellite_config):
             self._add_solar_wing(wing, i)
 
+        # Add manipulator links (if any) - as chain structure
+        # Only add the first link, which will recursively add subsequent links
+        if self.model_params.num_links > 0:
+            self._add_manipulator_chain(0)
+
         # Close base body
         self.xml_parts.append('    </body>')
-
-        # Add manipulator links (if any)
-        for i in range(self.model_params.num_links):
-            self._add_link_body(i)
 
         # Close worldbody
         self.xml_parts.append('  </worldbody>')
@@ -140,6 +141,9 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
 
         # Default settings
         self._add_defaults()
+
+        # Camera settings (for better viewing distance)
+        self._add_visual()
 
         # World body
         self._add_world()
@@ -210,6 +214,12 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                     else:
                         # Odd hinge: negative direction
                         initial_qpos[hinge_name] = -np.pi  # -180°
+
+        # Set initial joint positions for manipulator (folded state)
+        if self.manipulator_config is not None:
+            folded_angles = self.manipulator_config.get_folded_joint_angles()
+            for i, angle in enumerate(folded_angles):
+                initial_qpos[f"arm_joint_{i}"] = angle
 
         # Store for later use in setting initial positions
         self.initial_joint_positions = initial_qpos
@@ -458,7 +468,14 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         super()._add_defaults()
 
         # No additional defaults needed for now
-    
+
+    def _add_visual(self):
+        """Add visual settings for better rendering."""
+        self.xml_parts.append('  <visual>')
+        self.xml_parts.append('    <scale framelength="0.2"/>')
+        self.xml_parts.append('    <global offwidth="1920" offheight="1080"/>')
+        self.xml_parts.append('  </visual>')
+
     def add_solar_power_sensor(
         self,
         wing_name: str,
@@ -478,6 +495,125 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
     def get_deployment_joint_name(self, wing_axis: str) -> str:
         """Get the name of the deployment joint for a wing."""
         return f"solar_wing_{wing_axis}_0_deployment"
+
+    def _add_manipulator_chain(self, link_idx: int, depth: int = 0):
+        """
+        Add manipulator links as a chain structure.
+
+        Each link is a child of the previous link, creating a connected arm.
+
+        Satellite body: 10cm (X) × 20cm (Y) × 40cm (Z)
+        Arm base installed at vertex (+X, +Y, -Z) = (0.05, 0.10, -0.20)
+        When folded (all joints at π), arm segments extend along -Y direction,
+        parallel to the 40cm Z-edge and hugging the 40cm×10cm face.
+
+        Args:
+            link_idx: Index of the current link to add
+            depth: Nesting depth for proper XML indentation
+        """
+        lp = self.model_params
+        if link_idx >= len(lp.joint_params):
+            return
+
+        joint = lp.joint_params[link_idx]
+        link = lp.link_params[link_idx] if link_idx < len(lp.link_params) else None
+
+        # Only add geometry for manipulator (revolute) joints
+        if joint.joint_type == 'R' and link is not None:
+            # Get manipulator link info
+            if self.manipulator_config is not None and link_idx < self.manipulator_config.num_joints:
+                link_length = self.manipulator_config.link_lengths[link_idx] if link_idx < len(self.manipulator_config.link_lengths) else 0.5
+                link_mass = self.manipulator_config.link_masses[link_idx] if link_idx < len(self.manipulator_config.link_masses) else 2.0
+                joint_axis = self.manipulator_config.joint_axes[link_idx] if link_idx < len(self.manipulator_config.joint_axes) else np.array([0, 1, 0])
+
+                # Indentation increases with depth (each link is nested inside the previous one)
+                # Base level is 6 spaces (      ), each level adds 2 spaces
+                base_indent = '      '  # 6 spaces (inside base body)
+                extra_indent = '  ' * depth  # 2 spaces per nesting level
+                indent = base_indent + extra_indent
+
+                # Body position:
+                # Satellite body: 10cm(X) × 20cm(Y) × 40cm(Z)
+                # Arm base vertex: (-X, +Y, +Z) = (-0.05, 0.10, +0.20) for initial position
+                # Arm base will translate to (-X, +Y, +Z) = (-0.05, 0.15, +0.20) during phase 2
+                # First link (depth=0): mount at vertex
+                # Subsequent links: positioned at the end of previous link
+                if depth == 0:
+                    # First link mounts on base body vertex at (-X, +Y, +Z) - initial position
+                    x_pos = -0.05  # -X face of base body (10cm/2)
+                    y_pos = 0.10  # +Y offset (initial position)
+                    z_pos = 0.20  # +Z face of base body (40cm/2)
+                else:
+                    # Subsequent links are positioned at the end of the parent link
+                    # Get previous link length
+                    prev_length = self.manipulator_config.link_lengths[link_idx - 1] if link_idx > 0 else 0.5
+                    # When folded (joint at π), link extends in -Z direction (parallel to 40cm edge)
+                    # Since geom is centered at origin (joint in middle), we need to position
+                    # the next joint at the far end of the parent link:
+                    # Parent link extends from -prev_length/2 to +prev_length/2
+                    # When rotated by π, it extends from +prev_length/2 to -prev_length/2
+                    # Next joint should be at -prev_length (end of rotated link)
+                    x_pos = 0.0
+                    y_pos = 0.0
+                    z_pos = prev_length  # Joint at end of parent link (at +prev_length before rotation)
+
+                self.xml_parts.append(f'{indent}<body name="arm_link_{link_idx}" pos="{x_pos} {y_pos} {z_pos}">')
+
+                # Add hinge joint
+                # Use Y-axis rotation so that when angle=π, link extends in -Z direction (parallel to 40cm Z-edge)
+                # When angle=π/2, link extends in +X direction (away from body)
+                # When angle=0, link extends in +Z direction (up along the edge)
+                joint_axis_rot = np.array([0, 1, 0])  # Y-axis rotation
+                self.xml_parts.append(
+                    f'{indent}  <joint name="arm_joint_{link_idx}" type="hinge" '
+                    f'axis="{joint_axis_rot[0]} {joint_axis_rot[1]} {joint_axis_rot[2]}" '
+                    f'limited="true" range="{joint.limits[0]} {joint.limits[1]}"/>'
+                )
+
+                # Add link geometry (box for arm segments)
+                # Joint axis is Y (0,1,0), so rotation is around Y axis
+                # Satellite body: 10cm(X) × 20cm(Y) × 40cm(Z)
+                # Arm base at vertex (+X, +Y, -Z) = (0.05, 0.10, -0.20)
+                #
+                # With Y-axis rotation:
+                # - Angle 0: link extends along +Z direction (upward along 40cm edge)
+                # - Angle π/2: link extends along +X direction (away from body, extended)
+                # - Angle π: link extends along -Z direction (downward along 40cm edge, folded)
+                # - Angle -π/2: link extends along -X direction (into body)
+                #
+                # For folding:
+                # - Folded state (angle=π): link extends in -Z direction, hugging the 40cm×10cm face
+                # - Extended state (angle=π/2): link extends in +X direction, away from body
+                #
+                # Box geometry extends along Z axis in its local frame
+                # When rotated by joint angle, it points in the appropriate direction
+                radius = 0.01  # 1cm radius = 1cm x 1cm cross-section = 1 sq cm
+
+                # Use orange color for manipulator to distinguish from other parts
+                rgba = "1.0 0.5 0.0 1"  # Orange
+
+                # Box geometry: extend along Z axis (long axis of the link)
+                # IMPORTANT: Joint should connect at START of each link (origin)
+                # In MuJoCo, box geom is centered at position
+                # To have geom start at origin and extend in +Z direction:
+                # - Size: (X, Y, Z) = (radius, radius, link_length/2)
+                # - Pos: (0, 0, link_length/2) shifts center to +Z, so geom extends from 0 to link_length
+                # This way joint at origin is at geom's START, not middle
+                self.xml_parts.append(
+                    f'{indent}  <geom name="arm_link_{link_idx}_geom" type="box" '
+                    f'size="{radius} {radius} {link_length/2.0}" '
+                    f'pos="0 0 {link_length/2.0}" '
+                    f'mass="{link_mass}" material="link_mat" rgba="{rgba}"/>'
+                )
+
+                # Recursively add next link as child of this link
+                # This creates the chain structure
+                next_link_idx = link_idx + 1
+                if next_link_idx < self.model_params.num_links:
+                    self._add_manipulator_chain(next_link_idx, depth + 1)
+
+                # Close the body (this happens after children are added)
+                self.xml_parts.append(f'{indent}</body>')
 
 
 class OrbitalRobotSimulator:

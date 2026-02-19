@@ -167,7 +167,7 @@ class ManipulatorConfig:
 
     def create_link_params(self) -> List[LinkParameters]:
         """Create list of link parameters.
-        
+
         Returns:
             List of LinkParameters
         """
@@ -179,47 +179,62 @@ class ManipulatorConfig:
                 0.1 * self.link_masses[i],
                 0.1 * self.link_masses[i]
             ])
-            
+
+            # Center of mass along Z axis (matching MuJoCo geometry orientation)
+            # Link extends along Z direction in its local frame
             link_params.append(LinkParameters(
                 mass=self.link_masses[i],
                 inertia=inertia,
-                center_of_mass=np.array([self.link_lengths[i] / 2, 0, 0]),
+                center_of_mass=np.array([0, 0, self.link_lengths[i] / 2]),
                 length=self.link_lengths[i],
                 name=f"link_{i}"
             ))
-        
+
         return link_params
     
     def create_joint_params(self, mount_position: np.ndarray = None) -> List[JointParameters]:
         """Create list of joint parameters.
-        
+
         Args:
             mount_position: Position where arm is mounted on body [m]
-            
+
         Returns:
             List of JointParameters
         """
         if mount_position is None:
-            mount_position = np.array([0.5, 0, 0.5])
-        
+            mount_position = np.array([0.05, 0.10, -0.20])  # Default: vertex position
+
         joint_params = []
         positions = [mount_position]
-        
-        # Accumulate positions along the arm
+
+        # Accumulate positions along Z axis (matching MuJoCo geometry orientation)
+        # When folded, links extend along -Z direction
         for i in range(1, self.num_joints):
-            pos = positions[-1] + np.array([self.link_lengths[i-1], 0, 0])
+            pos = positions[-1] + np.array([0, 0, -self.link_lengths[i-1]])  # Along -Z direction
             positions.append(pos)
-        
+
         for i in range(self.num_joints):
             joint_params.append(JointParameters(
                 joint_type=self.joint_types[i],
                 axis=self.joint_axes[i],
                 position=positions[i],
-                limits=(-np.pi, np.pi),
+                limits=(-np.pi, np.pi),  # -180° to 180° for full range of motion
                 name=f"joint_{i}"
             ))
-        
+
         return joint_params
+
+    def get_folded_joint_angles(self) -> List[float]:
+        """Get joint angles for folded state (arm folded against body).
+
+        Returns:
+            List of joint angles [rad]
+        """
+        # All joints at π (180°) to fold arm against body
+        # With Y-axis rotation joints:
+        # - At π: link extends in -Z direction (parallel to 40cm Z-edge, hugging the 40cm×10cm face)
+        # - At π/2: link extends in +X direction (away from body, extended)
+        return [np.pi] * self.num_joints
     
     def get_total_mass(self) -> float:
         """Calculate total manipulator mass.
@@ -494,17 +509,20 @@ def create_space_robot_with_solar_wings(
     # Manipulator configuration
     manipulator = ManipulatorConfig(
         num_joints=arm_dof,
-        link_lengths=[0.5, 0.5, 0.4, 0.3, 0.2, 0.15, 0.1][:arm_dof],
+        link_lengths=[0.35, 0.30, 0.25, 0.20, 0.15, 0.12, 0.10][:arm_dof],  # Max 35cm per link
         link_masses=[5.0, 4.0, 3.0, 2.0, 1.5, 1.0, 0.5][:arm_dof],
         joint_types=['R'] * arm_dof,
+        # All joints rotate around Y axis
+        # When folded (angle=π): link extends in +Y direction (parallel to 40cm Z-edge)
+        # When extended (angle=0): link extends in +X direction
         joint_axes=[
-            np.array([0, 1, 0]),   # Shoulder pitch
-            np.array([1, 0, 0]),   # Shoulder roll
-            np.array([0, 0, 1]),   # Shoulder yaw
-            np.array([1, 0, 0]),   # Elbow
-            np.array([0, 1, 0]),   # Wrist pitch
-            np.array([1, 0, 0]),   # Wrist roll
-            np.array([0, 0, 1])    # Wrist yaw
+            np.array([0, 1, 0]),   # Joint 0: Y-axis rotation
+            np.array([0, 1, 0]),   # Joint 1: Y-axis rotation
+            np.array([0, 1, 0]),   # Joint 2: Y-axis rotation
+            np.array([0, 1, 0]),   # Joint 3: Y-axis rotation
+            np.array([0, 1, 0]),   # Joint 4: Y-axis rotation
+            np.array([0, 1, 0]),   # Joint 5: Y-axis rotation
+            np.array([0, 1, 0])    # Joint 6: Y-axis rotation
         ][:arm_dof]
     )
     

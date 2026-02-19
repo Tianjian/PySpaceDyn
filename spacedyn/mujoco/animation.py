@@ -71,6 +71,13 @@ class MuJoCoAnimator:
             from mujoco import viewer
             # Use launch_passive for programmatic control
             self.viewer = viewer.launch_passive(self.model, self.data)
+
+            # Set initial camera position to be further away for better overview
+            # Adjust camera to avoid back-lighting
+            self.viewer.cam.azimuth = -45  # Looking from side-front
+            self.viewer.cam.elevation = 20    # Slightly elevated view
+            self.viewer.cam.distance = 3.5     # Increased distance for wider view
+
             print("3D Viewer launched successfully")
             print("Controls:")
             print("  - Mouse drag: Rotate camera")
@@ -321,6 +328,9 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
         delay: float
     ):
         """Animate sequential wing deployment with far-end-first unfolding."""
+        import sys
+        import select
+
         delay_frames = int(delay * self.fps)
         left_frames = num_frames // 2
         right_frames = num_frames - left_frames - delay_frames
@@ -328,6 +338,19 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
         # Deploy left wing
         print(f"  Deploying left wing...")
         for i in range(left_frames):
+            # Check stdin for restart command
+            if sys.stdin in select.select([sys.stdin], [], [], 0)[0]:
+                cmd = sys.stdin.readline().strip().lower()
+                if cmd in ['r', 'restart']:
+                    print("\n*** Restarting deployment to folded state ***")
+                    self.reset_to_initial_state()
+                    # Restart from beginning
+                    i = -1
+                    continue
+                elif cmd in ['q', 'quit']:
+                    print("\n*** Deployment stopped by user ***")
+                    return
+
             progress = i / left_frames
 
             # Set joint positions with far-end-first strategy
@@ -388,6 +411,18 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
         # Delay
         print(f"  Waiting {delay}s...")
         for i in range(delay_frames):
+            # Check stdin for restart command
+            if sys.stdin in select.select([sys.stdin], [], [], 0)[0]:
+                cmd = sys.stdin.readline().strip().lower()
+                if cmd in ['r', 'restart']:
+                    print("\n*** Restarting deployment to folded state ***")
+                    self.reset_to_initial_state()
+                    # Restart from beginning
+                    return self._animate_sequential_deployment(num_frames, left_target, right_target, delay)
+                elif cmd in ['q', 'quit']:
+                    print("\n*** Deployment stopped by user ***")
+                    return
+
             mujoco.mj_forward(self.model, self.data)
             self.render_frame()
             time.sleep(self.dt)
@@ -395,6 +430,18 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
         # Deploy right wing
         print(f"  Deploying right wing...")
         for i in range(right_frames):
+            # Check stdin for restart command
+            if sys.stdin in select.select([sys.stdin], [], [], 0)[0]:
+                cmd = sys.stdin.readline().strip().lower()
+                if cmd in ['r', 'restart']:
+                    print("\n*** Restarting deployment to folded state ***")
+                    self.reset_to_initial_state()
+                    # Restart from beginning
+                    return self._animate_sequential_deployment(num_frames, left_target, right_target, delay)
+                elif cmd in ['q', 'quit']:
+                    print("\n*** Deployment stopped by user ***")
+                    return
+
             progress = i / right_frames
 
             # Set joint positions with far-end-first strategy
@@ -448,9 +495,24 @@ class SolarDeploymentAnimator(MuJoCoAnimator):
         right_target: float
     ):
         """Animate simultaneous wing deployment with far-end-first unfolding."""
+        import sys
+        import select
+
         print(f"  Deploying both wings simultaneously...")
 
         for i in range(num_frames):
+            # Check stdin for restart command
+            if sys.stdin in select.select([sys.stdin], [], [], 0)[0]:
+                cmd = sys.stdin.readline().strip().lower()
+                if cmd in ['r', 'restart']:
+                    print("\n*** Restarting deployment to folded state ***")
+                    self.reset_to_initial_state()
+                    # Restart from beginning
+                    return self._animate_simultaneous_deployment(num_frames, left_target, right_target)
+                elif cmd in ['q', 'quit']:
+                    print("\n*** Deployment stopped by user ***")
+                    return
+
             progress = i / num_frames
 
             # Deploy both wings with far-end-first strategy

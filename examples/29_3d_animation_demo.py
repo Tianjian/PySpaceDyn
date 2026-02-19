@@ -3,9 +3,22 @@ Example 29: 3D Animation Demo
 
 Demonstrates real-time 3D animation of space robot operations
 using MuJoCo viewer.
+
+Usage:
+    python examples/29_3d_animation_demo.py [demo_number]
+    
+Arguments:
+    demo_number: 0-4 (optional), select specific demo to run
+                0 = Run all demos (default)
+                1 = Basic Animation
+                2 = Solar Deployment
+                3 = Mission Animation
+                4 = Trajectory Animation
 """
 
 import numpy as np
+import sys
+import argparse
 from spacedyn.models import (
     SolarWingConfig,
     ManipulatorConfig,
@@ -205,69 +218,346 @@ def demo_solar_deployment():
 
 def demo_mission_animation():
     """Demo 3: Complete mission animation."""
+    import mujoco
+
     print("\n" + "="*60)
     print("Demo 3: Complete Mission Animation")
     print("="*60)
-    
+
     # Create space robot with wings and manipulator
     robot = create_space_robot_with_solar_wings(
         body_mass=120.0,
-        arm_dof=5,
+        arm_dof=4,  # Simplified to 4 DOF
         has_solar_wings=True
     )
-    
+
     # Build MuJoCo model
     model, data = create_mujoco_model_from_satellite(robot)
-    
+
+    # Find joint indices dynamically
+    wing_indices = {'left': [], 'right': []}
+    arm_joint_indices = []
+
+    # Find the arm link body to adjust base position
+    arm_link_0_body_idx = -1
+    for i in range(model.nbody):
+        body_name = model.names[model.name_bodyadr[i]:].split(b'\x00')[0].decode('utf-8')
+        if body_name == 'arm_link_0':
+            arm_link_0_body_idx = i
+            print(f"  Found arm_link_0 body: idx={i}")
+            break
+
+    print("\nAnalyzing model joints...")
+    for i in range(model.njnt):
+        joint_name = model.names[model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
+        if 'left' in joint_name.lower() and 'wing' in joint_name.lower():
+            wing_indices['left'].append(i)
+            print(f"  Left wing joint: {joint_name} (idx={i})")
+        elif 'right' in joint_name.lower() and 'wing' in joint_name.lower():
+            wing_indices['right'].append(i)
+            print(f"  Right wing joint: {joint_name} (idx={i})")
+        elif 'arm' in joint_name.lower() or 'manipulator' in joint_name.lower():
+            arm_joint_indices.append(i)
+            print(f"  Arm joint: {joint_name} (idx={i})")
+
+    print(f"\nFound {len(arm_joint_indices)} arm joints")
+
+    # Store arm joint qpos indices for easy access
+    arm_qpos_indices = [model.jnt_qposadr[j] for j in arm_joint_indices]
+
     # Create mission animator
     animator = MissionAnimator(model, data, fps=30)
-    
+
+    # Store initial floating base state
+    initial_base_pos = data.qpos[0:3].copy()
+    initial_base_quat = data.qpos[3:7].copy()
+
     # Define phases
     def phase1_initialization(data, t, i, n):
-        """Phase 1: Initialization."""
-        pass
-    
-    def phase2_deployment(data, t, i, n):
-        """Phase 2: Solar deployment."""
-        progress = (i - (10 * 30)) / (15 * 30)  # Adjust for phase timing
-        progress = np.clip(progress, 0, 1)
-        angle = progress * np.pi
-        
-        # Deploy wings (using joint indices)
-        if len(data.qpos) > 4:
-            data.qpos[2] = angle  # Left wing
-            data.qpos[3] = angle  # Right wing
-    
-    def phase3_operation(data, t, i, n):
-        """Phase 3: Manipulator operation."""
-        progress = (i - (25 * 30)) / (10 * 30)
-        progress = np.clip(progress, 0, 1)
-        
-        # Move manipulator joints
-        if len(data.qpos) > 9:
-            data.qpos[4] = 0.5 * np.sin(progress * 2 * np.pi)
-            data.qpos[5] = 0.3 * np.cos(progress * 2 * np.pi)
-            data.qpos[6] = 0.2 * np.sin(progress * 4 * np.pi)
-    
-    def phase4_stabilization(data, t, i, n):
-        """Phase 4: Stabilization."""
-        pass
-    
-    # Add phases
-    animator.add_phase("Initialization", 10.0, phase1_initialization)
-    animator.add_phase("Solar Deployment", 15.0, phase2_deployment)
-    animator.add_phase("Manipulator Operation", 10.0, phase3_operation)
-    animator.add_phase("Stabilization", 5.0, phase4_stabilization)
-    
+        """Phase 1: Initialization - prepare for deployment."""
+        # Reset velocities to prevent instability
+        data.qvel[:] = 0.0
+
+        # Keep base fixed at origin
+        data.qpos[0:3] = initial_base_pos
+        data.qpos[3:7] = initial_base_quat
+
+        # Set arm base position to initial: (-0.05, 0.10, +0.20)
+        # Note: We need to modify the model's body position
+        if arm_link_0_body_idx >= 0:
+            # Set to initial position: (-0.05, 0.10, +0.20)
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05  # X: -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = 0.10   # Y: 0.10 (initial)
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20   # Z: +0.20 (initial, note positive)
+
+        # Ensure wings are in folded state
+        for side in ['left', 'right']:
+            for j in wing_indices[side]:
+                qpos_idx = model.jnt_qposadr[j]
+                joint_name = model.names[model.name_jntadr[j]:].split(b'\x00')[0].decode('utf-8')
+                if 'deployment' in joint_name.lower():
+                    data.qpos[qpos_idx] = 0.0
+                elif 'hinge' in joint_name.lower():
+                    joint_idx = j
+                    if model.jnt_limited[joint_idx]:
+                        jnt_range = model.jnt_range[joint_idx]
+                        max_val = jnt_range[1]
+                        if max_val > 0:
+                            data.qpos[qpos_idx] = np.pi
+                        else:
+                            data.qpos[qpos_idx] = -np.pi
+
+        # Ensure arm is in folded state (all joints at π = 180°)
+        # With Y-axis rotation joints, this folds the arm segments in -Z direction,
+        # parallel to the 40cm Z-edge, hugging the 40cm×10cm face
+        for qpos_idx in arm_qpos_indices:
+            data.qpos[qpos_idx] = np.pi  # 180° - fully folded
+
+        # Lock arm joints in folded state by setting very high damping
+        for j in arm_joint_indices:
+            dof_idx = model.jnt_dofadr[j]
+            model.dof_damping[dof_idx] = 5000.0  # Very high damping to lock joints
+
+        mujoco.mj_forward(model, data)
+
+    def phase2_solar_deployment(data, t, i, n):
+        """Phase 2: Solar deployment - unfold solar wings (far-end-first strategy)."""
+        # Reset velocities to prevent instability at phase transitions
+        data.qvel[:] = 0.0
+
+        # Keep base fixed at origin
+        data.qpos[0:3] = initial_base_pos
+        data.qpos[3:7] = initial_base_quat
+
+        # Phase 2: 10 to 60 seconds (50s duration)
+        phase_start = 10.0
+        phase_duration = 50.0
+        phase_progress = np.clip((t - phase_start) / phase_duration, 0, 1)
+
+        # Use far-end-first deployment strategy
+        for side in ['left', 'right']:
+            for j in wing_indices[side]:
+                qpos_idx = model.jnt_qposadr[j]
+                joint_name = model.names[model.name_jntadr[j]:].split(b'\x00')[0].decode('utf-8')
+
+                if 'deployment' in joint_name.lower():
+                    # Deployment joint: 0° → π/2 (90°)
+                    deploy_progress = phase_progress * phase_progress * (3 - 2 * phase_progress)
+                    deploy_progress = min(1.0, deploy_progress * 2.0)
+                    data.qpos[qpos_idx] = deploy_progress * (np.pi / 2)
+
+                elif 'hinge' in joint_name.lower():
+                    hinge_idx = -1
+                    # Extract hinge index from name
+                    for idx in range(10):
+                        if f'hinge{idx}_' in joint_name:
+                            hinge_idx = idx
+                            break
+
+                    if hinge_idx >= 0:
+                        # Far-end-first deployment with linear gradients (8 panels = 7 hinges)
+                        start_delays = [0.54, 0.45, 0.36, 0.27, 0.18, 0.09, 0.0]
+                        speed_factors = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0]
+
+                        if hinge_idx < len(start_delays):
+                            start_delay = start_delays[hinge_idx]
+                            speed_factor = speed_factors[hinge_idx]
+
+                            if phase_progress > start_delay:
+                                effective_progress = (phase_progress - start_delay) / (1.0 - start_delay)
+                                hinge_progress = min(1.0, effective_progress * speed_factor)
+                            else:
+                                hinge_progress = 0.0
+
+                            joint_idx = j
+                            if model.jnt_limited[joint_idx]:
+                                jnt_range = model.jnt_range[joint_idx]
+                                max_val = jnt_range[1]
+                                if max_val > 0:
+                                    data.qpos[qpos_idx] = (1 - hinge_progress * hinge_progress * (3 - 2 * hinge_progress)) * np.pi
+                                else:
+                                    data.qpos[qpos_idx] = (1 - hinge_progress * hinge_progress * (3 - 2 * hinge_progress)) * (-np.pi)
+
+        # Keep arm in folded state during solar deployment
+        for qpos_idx in arm_qpos_indices:
+            data.qpos[qpos_idx] = np.pi
+
+        # Keep arm base at initial position: (-0.05, 0.10, +0.20)
+        if arm_link_0_body_idx >= 0:
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = 0.10
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20
+
+        mujoco.mj_forward(model, data)
+
+    def phase3_base_translation(data, t, i, n):
+        """Phase 2: Arm base translation - move from (-0.05, 0.10, +0.20) to (-0.05, 0.15, +0.20)."""
+        # Reset velocities to prevent instability at phase transitions
+        data.qvel[:] = 0.0
+
+        # Keep base fixed at origin
+        data.qpos[0:3] = initial_base_pos
+        data.qpos[3:7] = initial_base_quat
+
+        # Phase 3: 60 to 65 seconds (after solar deployment at 10-60s)
+        phase_start = 60.0
+        phase_duration = 5.0
+        phase_progress = np.clip((t - phase_start) / phase_duration, 0, 1)
+
+        # Smooth transition using smoothstep
+        smooth_progress = phase_progress * phase_progress * (3 - 2 * phase_progress)
+
+        # Interpolate Y position: 0.10 → 0.15
+        y_start = 0.10
+        y_end = 0.15
+        y_current = y_start + smooth_progress * (y_end - y_start)
+
+        # Update arm base position
+        if arm_link_0_body_idx >= 0:
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05          # X: constant -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = y_current       # Y: 0.10 → 0.15
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20           # Z: constant +0.20
+
+        # Keep arm in folded state during base translation
+        for qpos_idx in arm_qpos_indices:
+            data.qpos[qpos_idx] = np.pi  # 180° - fully folded
+
+        mujoco.mj_forward(model, data)
+
+    def phase3_first_joint(data, t, i, n):
+        """Phase 3: First joint deployment - rotate first joint 180°, then lock it."""
+        # Unlock arm joints for deployment
+        for j in arm_joint_indices:
+            dof_idx = model.jnt_dofadr[j]
+            model.dof_damping[dof_idx] = 1.0  # Normal damping for operation
+
+        # Reset velocities to prevent instability at phase transitions
+        data.qvel[:] = 0.0
+
+        # Keep base fixed at origin
+        data.qpos[0:3] = initial_base_pos
+        data.qpos[3:7] = initial_base_quat
+
+        # Phase 4: 65 to 70 seconds (after base translation at 60-65s)
+        phase_start = 65.0
+        phase_duration = 5.0
+        phase_progress = np.clip((t - phase_start) / phase_duration, 0, 1)
+
+        # Keep base at final position: (-0.05, 0.15, +0.20)
+        if arm_link_0_body_idx >= 0:
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05  # X: -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = 0.15   # Y: 0.15 (final)
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20   # Z: +0.20
+
+        # Only rotate the first joint (arm_joint_0) from π to 0 (180° to 0°)
+        # This is a 180° (π rad) rotation in the opposite direction
+        if len(arm_qpos_indices) > 0:
+            first_joint_qpos_idx = arm_qpos_indices[0]
+            first_joint_model_idx = arm_joint_indices[0]
+
+            # Smooth rotation from π to 0 (reverse direction: wraps around through 2π)
+            smooth_progress = phase_progress * phase_progress * (3 - 2 * phase_progress)
+            data.qpos[first_joint_qpos_idx] = np.pi + smooth_progress * np.pi  # π → 2π (equivalent to π → 0 but in opposite direction)
+
+        # Keep other joints in folded state
+        for qpos_idx in arm_qpos_indices[1:]:
+            data.qpos[qpos_idx] = np.pi  # 180° - fully folded
+
+        # Lock the first joint at the end of this phase
+        if phase_progress >= 1.0:
+            if len(arm_joint_indices) > 0:
+                dof_idx = model.jnt_dofadr[arm_joint_indices[0]]
+                model.dof_damping[dof_idx] = 5000.0  # Lock first joint
+
+        mujoco.mj_forward(model, data)
+
+    def phase4_arm_deployment(data, t, i, n):
+        """Phase 4: Other joints deployment - sequentially deploy remaining joints."""
+        # Unlock remaining joints (first joint remains locked)
+        for j_idx, j in enumerate(arm_joint_indices):
+            dof_idx = model.jnt_dofadr[j]
+            if j_idx == 0:
+                # Keep first joint locked
+                model.dof_damping[dof_idx] = 5000.0
+            else:
+                # Unlock other joints
+                model.dof_damping[dof_idx] = 1.0
+
+        # Reset velocities to prevent instability at phase transitions
+        data.qvel[:] = 0.0
+
+        # Keep base fixed at origin
+        data.qpos[0:3] = initial_base_pos
+        data.qpos[3:7] = initial_base_quat
+
+        # Phase 5: 70 to 85 seconds (15 seconds duration)
+        phase_start = 70.0
+        phase_duration = 15.0
+        phase_progress = np.clip((t - phase_start) / phase_duration, 0, 1)
+
+        # Keep base at final position: (-0.05, 0.15, +0.20)
+        if arm_link_0_body_idx >= 0:
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = 0.15
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20
+
+        # Keep first joint locked at its final position from Phase 3 (2π ≡ 0)
+        if len(arm_qpos_indices) > 0:
+            data.qpos[arm_qpos_indices[0]] = 0  # 0° - locked position
+
+        # Sequentially deploy other joints from π to 0 (folded to extended)
+        # Each joint starts after a delay for cascading effect
+        num_remaining_joints = len(arm_qpos_indices[1:])
+        if num_remaining_joints > 0:
+            for j_idx, qpos_idx in enumerate(arm_qpos_indices[1:]):
+                # Calculate start delay for this joint (cascade effect)
+                delay = j_idx * 0.15  # 0.15s delay between joints
+                local_progress = np.clip((phase_progress * phase_duration - delay) / (phase_duration - delay), 0, 1)
+                smooth_progress = local_progress * local_progress * (3 - 2 * local_progress)
+
+                # Rotate from π to 0 (180° to 0°)
+                data.qpos[qpos_idx] = np.pi - smooth_progress * np.pi
+
+        mujoco.mj_forward(model, data)
+
+    def phase5_stabilization(data, t, i, n):
+        """Phase 5: Stabilization - final configuration."""
+        # Reset velocities to prevent instability at phase transitions
+        data.qvel[:] = 0.0
+
+        # Keep base fixed at origin
+        data.qpos[0:3] = initial_base_pos
+        data.qpos[3:7] = initial_base_quat
+
+        # Keep base at final position: (-0.05, 0.15, +0.20)
+        if arm_link_0_body_idx >= 0:
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = 0.15
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20
+
+        # All joints at extended position (0)
+        for qpos_idx in arm_qpos_indices:
+            data.qpos[qpos_idx] = 0  # 0° - extended
+
+        mujoco.mj_forward(model, data)
+
+    # Add phases with adjusted timing - solar deployment first, then arm deployment
+    animator.add_phase("Initialization", 10.0, phase1_initialization)          # 0-10s: Initial setup
+    animator.add_phase("Solar Deployment", 50.0, phase2_solar_deployment)     # 10-60s: Solar wings deploy (far-end-first)
+    animator.add_phase("Arm Base Translation", 5.0, phase3_base_translation)   # 60-65s: Base moves from (-0.05, 0.10, +0.20) to (-0.05, 0.15, +0.20)
+    animator.add_phase("First Joint Deployment", 5.0, phase3_first_joint)   # 65-70s: First joint rotates 180°, then locks
+    animator.add_phase("Other Joints Deployment", 15.0, phase4_arm_deployment) # 70-85s: Other joints deploy sequentially
+    animator.add_phase("Stabilization", 5.0, phase5_stabilization)            # 85-90s: Final configuration
+
     # Launch viewer
     if not animator.launch_viewer():
         print("Viewer not available. Exiting.")
         return
-    
+
     def control_callback(data, time, phase):
-        """Control callback."""
-        return np.zeros(data.nu) if data.nu > 0 else None
-    
+        """Control callback - no control input needed."""
+        return np.zeros(model.nu) if model.nu > 0 else None
+
     try:
         # Animate mission
         animator.animate_mission(
@@ -284,7 +574,7 @@ def demo_trajectory_animation():
     print("\n" + "="*60)
     print("Demo 4: Manipulator Trajectory Animation")
     print("="*60)
-    
+
     # Create a robot with manipulator only
     robot = create_space_robot_with_solar_wings(
         body_mass=100.0,
@@ -292,32 +582,47 @@ def demo_trajectory_animation():
         has_solar_wings=False
     )
     model, data = create_mujoco_model_from_satellite(robot)
-    
+
+    # Print model info for debugging
+    print(f"Model info: nv={model.nv}, nq={model.nq}, njnt={model.njnt}")
+
+    # Find manipulator joint indices dynamically
+    joint_indices = []
+    for i in range(model.njnt):
+        joint_name = model.names[model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
+        if 'arm' in joint_name.lower() or 'manipulator' in joint_name.lower():
+            joint_indices.append(i)
+            print(f"Found manipulator joint: {joint_name} (index {i})")
+
+    if not joint_indices:
+        print("No manipulator joints found in model. Using solar deployment demo instead.")
+        print("Skipping trajectory animation demo.")
+        return
+
     # Create manipulator animator
     from spacedyn.mujoco import ManipulatorAnimator
     animator = ManipulatorAnimator(
         model, data,
-        joint_indices=[4, 5, 6, 7],  # Manipulator joint indices
+        joint_indices=joint_indices,
         fps=30
     )
-    
-    # Generate trajectory
+
+    # Generate trajectory based on number of joints
     duration = 10.0
     num_points = 100
-    trajectory = np.zeros((num_points, 4))
-    
+    num_joints = len(joint_indices)
+    trajectory = np.zeros((num_points, num_joints))
+
     # Figure-8 pattern
     t = np.linspace(0, 2*np.pi, num_points)
-    trajectory[:, 0] = 0.3 * np.sin(t)  # Joint 1
-    trajectory[:, 1] = 0.3 * np.cos(t)  # Joint 2
-    trajectory[:, 2] = 0.2 * np.sin(2*t)  # Joint 3
-    trajectory[:, 3] = 0.1 * np.cos(2*t)  # Joint 4
-    
+    for j in range(num_joints):
+        trajectory[:, j] = 0.3 * np.sin(t + j * np.pi/4)
+
     # Launch viewer
     if not animator.launch_viewer():
         print("Viewer not available. Exiting.")
         return
-    
+
     try:
         # Animate trajectory
         animator.animate_trajectory(
@@ -332,31 +637,51 @@ def demo_trajectory_animation():
 
 def main():
     """Run 3D animation demos."""
+    # Parse command line arguments
+    parser = argparse.ArgumentParser(
+        description='PySpaceDyn 3D Animation Demo',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python 29_3d_animation_demo.py              # Interactive mode
+  python 29_3d_animation_demo.py 0              # Run all demos
+  python 29_3d_animation_demo.py 1              # Run Basic Animation only
+  python 29_3d_animation_demo.py 3              # Run Mission Animation only
+        """
+    )
+    parser.add_argument(
+        'demo',
+        nargs='?',
+        default=None,
+        type=str,
+        help='Demo number (0-4), or leave empty for interactive mode'
+    )
+    args = parser.parse_args()
+
     print("\n" + "="*60)
     print("PySpaceDyn 3D Animation Demo")
     print("="*60)
     print("\nThis demo requires MuJoCo viewer to be installed.")
     print("Install with: pip install mujoco-python-viewer")
     print()
-    
+
     demos = [
         ("Basic Animation", demo_basic_animation),
         ("Solar Deployment", demo_solar_deployment),
         ("Mission Animation", demo_mission_animation),
         ("Trajectory Animation", demo_trajectory_animation)
     ]
-    
-    print("Available demos:")
-    for i, (name, _) in enumerate(demos, 1):
-        print(f"  {i}. {name}")
-    print(f"  0. Run all demos")
-    
-    try:
-        choice = input("\nSelect demo (0-4) [default: 0]: ").strip()
-        
-        if not choice:
-            choice = "0"
-        
+
+    # Check if demo number was provided as command line argument
+    if args.demo is not None:
+        # Command line mode
+        if args.demo.isdigit():
+            choice = args.demo
+        else:
+            print(f"Invalid demo number: {args.demo}")
+            print("Please use a number between 0 and 4.")
+            sys.exit(1)
+
         if choice == "0":
             # Run all demos
             for name, demo_func in demos:
@@ -364,18 +689,41 @@ def main():
         elif choice.isdigit() and 1 <= int(choice) <= len(demos):
             demos[int(choice) - 1][1]()
         else:
-            print("Invalid choice. Running all demos.")
+            print(f"Invalid choice: {choice}")
+            print("Please use a number between 0 and 4.")
+            sys.exit(1)
+    else:
+        # Interactive mode
+        print("Available demos:")
+        for i, (name, _) in enumerate(demos, 1):
+            print(f"  {i}. {name}")
+        print(f"  0. Run all demos")
+
+        try:
+            choice = input("\nSelect demo (0-4) [default: 0]: ").strip()
+
+            if not choice:
+                choice = "0"
+
+            if choice == "0":
+                # Run all demos
+                for name, demo_func in demos:
+                    demo_func()
+            elif choice.isdigit() and 1 <= int(choice) <= len(demos):
+                demos[int(choice) - 1][1]()
+            else:
+                print("Invalid choice. Running all demos.")
+                for name, demo_func in demos:
+                    demo_func()
+
+        except KeyboardInterrupt:
+            print("\nDemo interrupted by user")
+        except EOFError:
+            print("\nRunning all demos...")
             for name, demo_func in demos:
                 demo_func()
-    
-    except KeyboardInterrupt:
-        print("\nDemo interrupted by user")
-    except EOFError:
-        print("\nRunning all demos...")
-        for name, demo_func in demos:
-            demo_func()
-    finally:
-        print("\nDemo complete!")
+
+    print("\nDemo complete!")
 
 
 if __name__ == '__main__':
