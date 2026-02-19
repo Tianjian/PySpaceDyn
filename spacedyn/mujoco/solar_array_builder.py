@@ -180,21 +180,28 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         self.xml_parts.append('  </actuator>')
 
     def _store_initial_joint_positions(self):
-        """Store initial joint positions for deployed state."""
+        """Store initial joint positions for folded state."""
         initial_qpos = {}
 
-        # Set initial joint positions for deployed state
+        # Set initial joint positions for folded state
         for i, wing in enumerate(self.satellite_config):
             wing_name = f"solar_wing_{wing.axis}_{i}"
 
-            # Deployment joint starts at deployed position (π/2 = 90 degrees)
-            initial_qpos[f"{wing_name}_deployment"] = np.pi / 2
+            # Deployment joint starts at folded position (0 = against body)
+            initial_qpos[f"{wing_name}_deployment"] = 0.0
 
-            # Inter-panel hinges start at 0 (fully extended)
+            # Inter-panel hinges: alternating directions for accordion folding
             if not wing.is_flexible:
                 for panel_idx in range(1, wing.num_panels):
                     hinge_name = f"{wing_name}_hinge{panel_idx-1}_{panel_idx}"
-                    initial_qpos[hinge_name] = 0.0  # 0 = extended
+                    # Even-numbered hinges (hinge0_1, hinge2_3): start at 0 (folded)
+                    # Odd-numbered hinges (hinge1_2, hinge3_4): start at -π/2 or π/2 (folded opposite way)
+                    if (panel_idx - 1) % 2 == 0:
+                        # Even hinge: range [0, π/2], start at 0 (folded)
+                        initial_qpos[hinge_name] = 0.0
+                    else:
+                        # Odd hinge: range [-π/2, 0], start at -π/2 (folded)
+                        initial_qpos[hinge_name] = -np.pi / 2
 
         # Store for later use in setting initial positions
         self.initial_joint_positions = initial_qpos
@@ -357,10 +364,21 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                 # Hinge position: at the NEAR edge of THIS panel (where it connects to parent)
                 # This panel's near edge is at X = -wing_direction * 0.1 (relative to panel center)
                 hinge_x_pos = -wing_direction * wing_config.panel_width / 2  # Near edge at ±0.1m
-                fold_range = np.pi / 2  # 90 degrees is enough for folding
+
+                # Alternating hinge directions for "accordion" folding pattern
+                # Even-numbered hinges (hinge0_1, hinge2_3) rotate one way
+                # Odd-numbered hinges (hinge1_2, hinge3_4) rotate opposite way
+                fold_range = np.pi / 2  # 90 degrees
+                if (panel_idx - 1) % 2 == 0:
+                    # Even hinge: [0, π/2] - rotate one direction
+                    range_str = f"0 {fold_range}"
+                else:
+                    # Odd hinge: [-π/2, 0] - rotate opposite direction
+                    range_str = f"-{fold_range} 0"
+
                 self.xml_parts.append(
                     f'{indent}  <joint name="{hinge_name}" type="hinge" pos="{hinge_x_pos} 0 0" axis="0 0 1" '
-                    f'limited="true" range="-{fold_range} {fold_range}" '
+                    f'limited="true" range="{range_str}" '
                     f'damping="{wing_config.hinge_damping}" />'
                 )
 
@@ -802,7 +820,7 @@ def create_mujoco_model_from_satellite(
     
     # Convert to ModelParameters
     params = satellite.to_model_parameters()
-    
+
     # Build MuJoCo model
     builder = SolarArrayMuJoCoBuilder(params)
     model = builder.build()
@@ -814,7 +832,9 @@ def create_mujoco_model_from_satellite(
         # Find joint index by name
         joint_idx = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint_name)
         if joint_idx >= 0:
-            data.qpos[joint_idx] = joint_pos
+            # Get the qpos address for this joint
+            qpos_idx = model.jnt_qposadr[joint_idx]
+            data.qpos[qpos_idx] = joint_pos
 
     # Set base pose to origin with identity orientation
     # Freejoint has 7 DOF: pos (3) + quat (4)
