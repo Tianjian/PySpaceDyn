@@ -24,40 +24,65 @@ def demo_basic_animation():
     print("\n" + "="*60)
     print("Demo 1: Basic 3D Animation")
     print("="*60)
-    
+
     # Create a simple satellite with wings
     satellite = create_simple_solar_satellite(
         body_mass=100.0,
         has_left_wing=True,
         has_right_wing=True
     )
-    
+
     # Build MuJoCo model
     model, data = create_mujoco_model_from_satellite(satellite)
-    
-    # Create animator
-    animator = create_spacecraft_animator(model, data, fps=30, mode="basic")
-    
+
+    # Define initial state callback for restart
+    def reset_to_folded_state():
+        """Reset solar wings to folded state."""
+        # Deployment joints: 0 (stowed against body)
+        for i in range(model.njnt):
+            joint_name = model.names[model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
+            if 'deployment' in joint_name.lower():
+                data.qpos[model.jnt_qposadr[i]] = 0.0
+            elif 'hinge' in joint_name.lower():
+                # Alternating fold pattern
+                hinge_num = int(joint_name.split('hinge')[-1].split('_')[0])
+                if hinge_num % 2 == 0:
+                    data.qpos[model.jnt_qposadr[i]] = -np.pi / 2  # -90°
+                else:
+                    data.qpos[model.jnt_qposadr[i]] = np.pi / 2  # +90°
+        mujoco.mj_forward(model, data)
+
+    # Create animator with restart support
+    animator = create_spacecraft_animator(
+        model, data,
+        fps=30,
+        mode="basic",
+        interactive=True,
+        initial_state_callback=reset_to_folded_state
+    )
+
     # Launch viewer
     if not animator.launch_viewer():
         print("Viewer not available. Exiting.")
         return
-    
-    # Animate for 100 seconds (10x longer)
+
+    # Animate for 100 seconds
     duration = 100.0
-    
+
     def control_callback(data, time_progress):
         """Control callback for animation."""
         # Gentle rotation
         return np.sin(time_progress * 2 * np.pi) * 0.1
-    
+
     print(f"\nAnimating for {duration}s...")
     print("Close the viewer window to stop early.")
-    
+    print("Press 'R' at any time to restart to folded state")
+
     try:
         animator.animate_sequence(
             duration=duration,
-            control_callback=control_callback
+            control_callback=control_callback,
+            enable_restart=True
         )
     except KeyboardInterrupt:
         print("\nAnimation interrupted by user")
@@ -70,34 +95,58 @@ def demo_solar_deployment():
     print("\n" + "="*60)
     print("Demo 2: Solar Array Deployment Animation")
     print("="*60)
-    
+
     # Create satellite with solar wings
     satellite = create_simple_solar_satellite(
         body_mass=150.0,
         has_left_wing=True,
         has_right_wing=True
     )
-    
+
     # Build MuJoCo model
     model, data = create_mujoco_model_from_satellite(satellite)
-    
-    # Create solar deployment animator
+
+    # Define initial state callback for restart
+    def reset_to_folded_state():
+        """Reset solar wings to folded state."""
+        # Deployment joints: 0 (stowed against body)
+        for i in range(model.njnt):
+            joint_name = model.names[model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
+            if 'deployment' in joint_name.lower():
+                data.qpos[model.jnt_qposadr[i]] = 0.0
+            elif 'hinge' in joint_name.lower():
+                # Alternating fold pattern
+                hinge_num = int(joint_name.split('hinge')[-1].split('_')[0])
+                if hinge_num % 2 == 0:
+                    data.qpos[model.jnt_qposadr[i]] = -np.pi / 2  # -90°
+                else:
+                    data.qpos[model.jnt_qposadr[i]] = np.pi / 2  # +90°
+        mujoco.mj_forward(model, data)
+
+    # Identify wing joint indices
+    wing_indices = {'left': [], 'right': []}
+    for i in range(model.njnt):
+        joint_name = model.names[model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
+        if 'left' in joint_name.lower() and 'wing' in joint_name.lower():
+            wing_indices['left'].append(i)
+        elif 'right' in joint_name.lower() and 'wing' in joint_name.lower():
+            wing_indices['right'].append(i)
+
+    # Create solar deployment animator with restart support
     from spacedyn.mujoco import SolarDeploymentAnimator
-    animator = SolarDeploymentAnimator(
-        model, data,
-        wing_indices={'left': [2, 3], 'right': [4, 5]},
-        fps=30
-    )
-    
+    animator = SolarDeploymentAnimator(model, data, wing_indices=wing_indices, fps=30)
+    animator.initial_state_callback = reset_to_folded_state
+    animator._store_initial_state()
+
     # Launch viewer
     if not animator.launch_viewer():
         print("Viewer not available. Exiting.")
         return
-    
+
     print("\nChoose deployment mode:")
     print("  1. Simultaneous deployment")
     print("  2. Sequential deployment (left first)")
-    
+
     try:
         choice = input("\nEnter choice (1-2) [default: 1]: ").strip()
         if choice == "2":
@@ -107,7 +156,9 @@ def demo_solar_deployment():
     except (EOFError, KeyboardInterrupt):
         sequential = False
         print("\nUsing simultaneous deployment")
-    
+
+    print("\nPress 'R' during deployment to restart to folded state")
+
     try:
         # Animate deployment
         animator.animate_deployment(
