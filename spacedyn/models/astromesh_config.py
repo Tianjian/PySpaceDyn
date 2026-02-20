@@ -170,19 +170,16 @@ class UmbrellaRibConfig:
     """Configuration for a single umbrella-style rib.
 
     An umbrella rib consists of 3 hinge-connected links that deploy
-    radially from the hub. The final link has a locking mechanism.
+    radially from the hub. Structure: Hub -> Hinge1 -> Link1 -> Hinge2 -> Link2 -> Hinge3 -> Link3 -> Anchor
 
     Attributes:
         link1_length: Length of first (proximal) link [m]
         link2_length: Length of second (middle) link [m]
         link3_length: Length of third (distal) link [m]
 
-        hinge1_angle_range: Angle range for first hinge [rad]
-        hinge2_angle_range: Angle range for second hinge [rad]
-
-        lock_joint_type: Locking mechanism type ('high_damping' or 'position')
-        lock_joint_damping: Damping value for high-damping lock [N·m·s/rad]
-        lock_joint_target_angle: Target angle for position-controlled lock [rad]
+        hinge1_angle_range: Angle range for first hinge (Hub->Link1) [rad]
+        hinge2_angle_range: Angle range for second hinge (Link1->Link2) [rad]
+        hinge3_angle_range: Angle range for third hinge (Link2->Link3) [rad]
 
         link_radius: Radius/width of link cross-section [m]
         link_mass: Mass of each link [kg]
@@ -192,14 +189,10 @@ class UmbrellaRibConfig:
     link2_length: float = 0.25
     link3_length: float = 0.25
 
-    # Hinge parameters
+    # Hinge parameters (all 3 hinges for deployment)
     hinge1_angle_range: Tuple[float, float] = (0.0, 2.5)  # [0°, 143°]
     hinge2_angle_range: Tuple[float, float] = (0.0, 2.5)  # [0°, 143°]
-
-    # Locking mechanism
-    lock_joint_type: str = "high_damping"
-    lock_joint_damping: float = 500.0
-    lock_joint_target_angle: float = 2.5
+    hinge3_angle_range: Tuple[float, float] = (0.0, 2.5)  # [0°, 143°]
 
     # Link properties
     link_radius: float = 0.015  # 1.5cm
@@ -209,9 +202,6 @@ class UmbrellaRibConfig:
         """Validate configuration."""
         if self.link1_length <= 0 or self.link2_length <= 0 or self.link3_length <= 0:
             raise ValueError("Link lengths must be positive")
-
-        if self.lock_joint_type not in ["high_damping", "position"]:
-            raise ValueError("lock_joint_type must be 'high_damping' or 'position'")
 
         if self.hinge1_angle_range[0] >= self.hinge1_angle_range[1]:
             raise ValueError("hinge1_angle_range must be (min_angle, max_angle) with min < max")

@@ -39,6 +39,13 @@ class UmbrellaAstroMeshBuilder:
         """
         xml_str = self._build_xml()
         model = mujoco.MjModel.from_xml_string(xml_str)
+
+        # Set default qpos0 to stowed state (1.5)
+        # With ref=0.0, qpos=1.5 gives rotation = 1.5-0 = 1.5 rad (folded)
+        # With ref=0.0, qpos=0 gives rotation = 0-0 = 0 rad (deployed)
+        # We use MAX angle (1.5) for stowed state
+        model.qpos0[:] = model.jnt_range[:, 1]  # Use max angle (1.5) for all joints
+
         return model
 
     def _build_xml(self) -> str:
@@ -149,8 +156,8 @@ class UmbrellaAstroMeshBuilder:
                              f'size="{self.config.hub_radius} {self.config.hub_radius * 0.5}" '
                              f'material="hub_material" mass="{self.config.hub_mass}"/>')
 
-        # Hub freejoint
-        self.xml_parts.append('      <freejoint name="hub_freejoint"/>')
+        # Note: Hub freejoint removed to prevent hub from drifting during deployment
+        # The hub is now fixed at (0,0,0), ribs deploy from fixed hub position
 
         # Add each umbrella rib
         for i in range(num_ribs):
@@ -163,7 +170,17 @@ class UmbrellaAstroMeshBuilder:
         """Add a single umbrella rib with 3 hinge-connected links.
 
         Each rib extends from the hub and consists of:
-            Link1 --[hinge1]--> Link2 --[hinge2]--> Link3 --[lock]--> Anchor
+            Hub --[hinge1]--> Link1 --[hinge2]--> Link2 --[lock]--> Link3 --> Anchor
+
+        Ribs are positioned at different angles around the hub (e.g., 0°, 60°, 120°, ...)
+        Each body's local X axis points in the radial direction (using quaternion rotation).
+        The hinge axes alternate between Y and -Y (tangential) to create alternating
+        joint connections, allowing the rib to fold compactly like an umbrella.
+
+        Note on MuJoCo joint syntax:
+        - Joints are defined INSIDE the child body (not parent body)
+        - A joint defined in Link1 represents the connection between Hub and Link1
+        - This is the standard MuJoCo syntax: child body defines its relationship to parent
 
         Args:
             rib_index: Rib index (0 to n-1)
@@ -172,30 +189,122 @@ class UmbrellaAstroMeshBuilder:
         """
         rib_name = f"rib_{rib_index}"
 
-        # === Link1 (proximal, connected to hub) ===
-        self.xml_parts.append(f'      <body name="{rib_name}_link1" pos="0 0 0">')
+        # Calculate radial angle for this rib (60° intervals for 6 ribs)
+        angle_offset = 2 * np.pi * rib_index / total_ribs
 
-        # Hinge1: rotates about Y axis in local frame
-        min_angle, max_angle = rib_config.hinge1_angle_range
-        self.xml_parts.append(f'        <joint name="{rib_name}_hinge1" type="hinge" axis="0 1 0" '
-                             f'range="{min_angle:.4f} {max_angle:.4f}" '
+        # Position at hub edge in world coordinates
+        start_pos_x = self.config.hub_radius * np.cos(angle_offset)
+        start_pos_y = self.config.hub_radius * np.sin(angle_offset)
+
+        # All hinges use -Y axis for downward folding
+        #
+        # Right-hand rule for -Y axis:
+        #   Positive rotation: from +Z toward -X (downward) ✓
+        #   Negative rotation: from +Z toward +X (upward)
+        #
+        # In MuJoCo: actual_rotation = qpos - ref
+        # For all hinges: ref = 1.5, range = (0.0, 6.5)
+        # - qpos=0: rotation = 0-1.5 = -1.5 rad (upward, deployed)
+        # - qpos=1.5: rotation = 1.5-1.5 = 0 rad (horizontal)
+        # - qpos=4.0: rotation = 4.0-1.5 = 2.5 rad (downward)
+        # - qpos=6.5: rotation = 6.5-1.5 = 5.0 rad (~286°, fully downward, stowed)
+        #
+        # Hinge1 range: (1.2, 3.0)
+        # ref=1.5, so rotation = qpos - 1.5:
+        # - qpos=1.2: rotation = 1.2-1.5 = -0.3 rad (≈-17°, slightly downward)
+        # - qpos=3.0: rotation = 3.0-1.5 = 1.5 rad (86°, near horizontal)
+        hinge1_range = (1.2, 3.0)  # From -17° to 86° (near horizontal)
+        hinge2_range = (3.7, 6.5)  # From 126° to full downward (286°)
+        hinge3_range = (3.0, 6.5)  # From 86° to full downward (286°)
+
+        # ref = 1.5, so qpos=0 gives -1.5 rad rotation (upward)
+        hinge1_ref = 1.5
+        hinge2_ref = 1.5
+        hinge3_ref = 1.5
+
+        # Initial qpos for stowed state (max angle for full downward fold)
+        hinge1_init_pos = hinge1_range[1]  # 3.07 (locked at +90°, horizontal)
+        hinge2_init_pos = hinge2_range[1]  # 6.5
+        hinge3_init_pos = hinge3_range[1]  # 6.5
+
+        # Quaternion for Link1:
+        # 1. Rotation around Z axis to point radially outward in XY plane
+        # 2. Additional rotation around Y axis to make X axis point upward (aligned with hub +Z)
+        #
+        # Initial orientation before hinge rotation:
+        # - Link1 X axis: points upward (aligned with hub +Z)
+        # - Link1 Y axis: tangential direction (in XY plane)
+        # - Link1 Z axis: radial inward (opposite to rib direction)
+
+        # First rotation: around Z axis to orient radially
+        half_angle = angle_offset / 2
+        qz_w = np.cos(half_angle)
+        qz_x = 0.0
+        qz_y = 0.0
+        qz_z = np.sin(half_angle)
+
+        # Second rotation: around Y axis by -90 degrees (-π/2)
+        # This rotates X axis from horizontal to vertical (upward, +Z direction)
+        half_pi_2 = (-np.pi / 2) / 2
+        qy_w = np.cos(half_pi_2)
+        qy_x = 0.0
+        qy_y = np.sin(half_pi_2)
+        qy_z = 0.0
+
+        # Combine quaternions: q = qz * qy
+        # Quaternion multiplication: (w1,x1,y1,z1) * (w2,x2,y2,z2)
+        quat_w = qz_w * qy_w - qz_x * qy_x - qz_y * qy_y - qz_z * qy_z
+        quat_x = qz_w * qy_x + qz_x * qy_w + qz_y * qy_z - qz_z * qy_y
+        quat_y = qz_w * qy_y - qz_x * qy_z + qz_y * qy_w + qz_z * qy_x
+        quat_z = qz_w * qy_z + qz_x * qy_y - qz_y * qy_x + qz_z * qy_w
+
+        # === Link1 (proximal, connected to hub via hinge1) ===
+        # Link1 body is positioned at hub edge, oriented radially outward
+        self.xml_parts.append(f'      <body name="{rib_name}_link1" '
+                             f'pos="{start_pos_x:.6f} {start_pos_y:.6f} 0.0" '
+                             f'quat="{quat_w:.6f} {quat_x:.6f} {quat_y:.6f} {quat_z:.6f}">')
+
+        # === Hinge1: Joint connecting Hub to Link1 ===
+        # This joint is defined INSIDE Link1 body (MuJoCo standard syntax)
+        # It represents the rotational constraint between Hub (parent) and Link1 (child)
+        # Axis is -Y in Link1's local frame (tangential direction) - negative rotation direction
+        hinge1_min, hinge1_max = hinge1_range
+        self.xml_parts.append(f'        <!-- Hinge1: Hub -> Link1 connection (defined in Link1 body per MuJoCo syntax) -->')
+        self.xml_parts.append(f'        <joint name="{rib_name}_hinge1" type="hinge" axis="0 -1 0" '
+                             f'range="{hinge1_min:.4f} {hinge1_max:.4f}" '
+                             f'ref="{hinge1_ref:.4f}" '
                              f'stiffness="10.0" damping="20.0"/>')
 
-        # Link1 geom: box along X axis
+        # Link1 geom: box along X axis (radial direction in body frame)
         l1_half = rib_config.link1_length / 2
         l1_radius = rib_config.link_radius
+        # Position in body's local frame: centered along X axis
         self.xml_parts.append(f'        <geom name="{rib_name}_link1_geom" type="box" '
                              f'pos="{l1_half:.4f} 0 0" '
                              f'size="{l1_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
                              f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
 
-        # === Link2 (middle) ===
-        self.xml_parts.append(f'        <body name="{rib_name}_link2" pos="{rib_config.link1_length:.4f} 0 0">')
+        # === Link2 (middle, connected to Link1 via hinge2) ===
+        # Position at end of link1 in body's local frame
+        # Add quaternion: 180 degree rotation around Y axis to flip X axis
+        # This makes Link2's X axis point downward (opposite to Hub +Z) in stowed state
+        qy_pi_w = np.cos(np.pi / 2)  # cos(π/2) = 0
+        qy_pi_x = 0.0
+        qy_pi_y = np.sin(np.pi / 2)  # sin(π/2) = 1
+        qy_pi_z = 0.0
+        self.xml_parts.append(f'        <body name="{rib_name}_link2" '
+                             f'pos="{rib_config.link1_length:.4f} 0 0" '
+                             f'quat="{qy_pi_w:.6f} {qy_pi_x:.6f} {qy_pi_y:.6f} {qy_pi_z:.6f}">')
 
-        # Hinge2: rotates about Y axis
-        min_angle, max_angle = rib_config.hinge2_angle_range
+        # === Hinge2: Joint connecting Link1 to Link2 ===
+        # This joint is defined INSIDE Link2 body (MuJoCo standard syntax)
+        # It represents: rotational constraint between Link1 (parent) and Link2 (child)
+        # Axis is +Y in Link2's local frame - positive rotation direction (opposite to hinge1 and hinge3)
+        hinge2_min, hinge2_max = hinge2_range
+        self.xml_parts.append(f'          <!-- Hinge2: Link1 -> Link2 connection (defined in Link2 body per MuJoCo syntax) -->')
         self.xml_parts.append(f'          <joint name="{rib_name}_hinge2" type="hinge" axis="0 1 0" '
-                             f'range="{min_angle:.4f} {max_angle:.4f}" '
+                             f'range="{hinge2_min:.4f} {hinge2_max:.4f}" '
+                             f'ref="{hinge2_ref:.4f}" '
                              f'stiffness="10.0" damping="20.0"/>')
 
         # Link2 geom
@@ -205,18 +314,27 @@ class UmbrellaAstroMeshBuilder:
                              f'size="{l2_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
                              f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
 
-        # === Link3 (distal, with locking joint) ===
-        self.xml_parts.append(f'          <body name="{rib_name}_link3" pos="{rib_config.link2_length:.4f} 0 0">')
+        # === Link3 (distal, connected to Link2 via Hinge3) ===
+        # Add quaternion: 180 degree rotation around Y axis to flip X axis upward
+        # This makes Link3's X axis point upward (aligned with Hub +Z) in stowed state
+        qy_pi_w = np.cos(np.pi / 2)  # cos(π/2) = 0
+        qy_pi_x = 0.0
+        qy_pi_y = np.sin(np.pi / 2)  # sin(π/2) = 1
+        qy_pi_z = 0.0
+        self.xml_parts.append(f'          <body name="{rib_name}_link3" '
+                             f'pos="{rib_config.link2_length:.4f} 0 0" '
+                             f'quat="{qy_pi_w:.6f} {qy_pi_x:.6f} {qy_pi_y:.6f} {qy_pi_z:.6f}">')
 
-        # Lock joint
-        if rib_config.lock_joint_type == "high_damping":
-            self.xml_parts.append(f'            <joint name="{rib_name}_lock_joint" type="hinge" axis="0 1 0" '
-                                 f'range="0.0 {rib_config.lock_joint_target_angle:.4f}" '
-                                 f'stiffness="10.0" damping="{rib_config.lock_joint_damping:.4f}"/>')
-        else:  # position control
-            self.xml_parts.append(f'            <joint name="{rib_name}_lock_joint" type="hinge" axis="0 1 0" '
-                                 f'range="0.0 {rib_config.lock_joint_target_angle:.4f}" '
-                                 f'stiffness="100.0" damping="10.0"/>')
+        # === Hinge3: Joint connecting Link2 to Link3 ===
+        # This joint is defined INSIDE Link3 body (MuJoCo standard syntax)
+        # It represents the rotational constraint between Link2 (parent) and Link3 (child)
+        # Axis is -Y in Link3's local frame - negative rotation direction (same as hinge1)
+        hinge3_min, hinge3_max = hinge3_range
+        self.xml_parts.append(f'            <!-- Hinge3: Link2 -> Link3 connection (defined in Link3 body per MuJoCo syntax) -->')
+        self.xml_parts.append(f'            <joint name="{rib_name}_hinge3" type="hinge" axis="0 -1 0" '
+                             f'range="{hinge3_min:.4f} {hinge3_max:.4f}" '
+                             f'ref="{hinge3_ref:.4f}" '
+                             f'stiffness="10.0" damping="20.0"/>')
 
         # Link3 geom
         l3_half = rib_config.link3_length / 2
@@ -225,7 +343,8 @@ class UmbrellaAstroMeshBuilder:
                              f'size="{l3_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
                              f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
 
-        # Anchor point (sphere geom at the end)
+        # Anchor point (sphere geom at the end of Link3)
+        # This is a fixed attachment point for the reflector mesh, not a joint
         anchor_radius = 0.02
         self.xml_parts.append(f'            <geom name="{rib_name}_anchor" type="sphere" '
                              f'pos="{rib_config.link3_length:.4f} 0 0" '
@@ -236,6 +355,29 @@ class UmbrellaAstroMeshBuilder:
         self.xml_parts.append(f'          </body>')  # link3
         self.xml_parts.append(f'        </body>')  # link2
         self.xml_parts.append(f'      </body>')  # link1
+
+
+def set_stowed_state(model: mujoco.MjModel, data: mujoco.MjData):
+    """Set all rib joints to stowed (folded) state.
+
+    For umbrella rib design with -Y axis hinges:
+    - Hinge1 (-Y axis): range (0.0, 1.5), ref=0.0 → qpos=1.5, rotation=+1.5 (downward)
+    - Hinge2 (-Y axis): range (0.0, 1.5), ref=0.0 → qpos=1.5, rotation=+1.5 (downward)
+    - Hinge3 (-Y axis): range (0.0, 1.5), ref=0.0 → qpos=1.5, rotation=+1.5 (downward)
+
+    MuJoCo rotation formula: actual_rotation = qpos - ref
+    Right-hand rule for -Y axis:
+    - Positive rotation: from +Z toward -X (downward)
+
+    Args:
+        model: MuJoCo model
+        data: MuJoCo data to modify
+    """
+    for i in range(model.njnt):
+        joint_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, i)
+        if joint_name and ('hinge' in joint_name):
+            # All hinges use MAX angle (1.5) for stowed state (downward fold)
+            data.qpos[i] = model.jnt_range[i, 1]
 
 
 def create_umbrella_astromesh_model(config: AstroMeshConfig) -> mujoco.MjModel:
