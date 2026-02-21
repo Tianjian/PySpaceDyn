@@ -22,16 +22,21 @@ from .builder import MujocoModelBuilder
 class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
     """Extended MuJoCo builder for satellites with solar arrays."""
     
-    def __init__(self, model_params):
+    def __init__(self, model_params, include_astromesh: bool = False, 
+                 astromesh_offset: float = 5.0):
         """
         Initialize builder with solar array satellite model.
 
         Args:
             model_params: ModelParameters (should have solar_wings attribute)
+            include_astromesh: Whether to include AstroMesh system
+            astromesh_offset: Z-axis offset for AstroMesh from satellite body [m]
         """
         super().__init__(model_params)
         self.satellite_config = getattr(model_params, 'solar_wings', [])
         self.manipulator_config = getattr(model_params, 'manipulator_config', None)
+        self.include_astromesh = include_astromesh
+        self.astromesh_offset = astromesh_offset
         self.initial_joint_positions = {}
     
     def _add_base_body(self):
@@ -108,6 +113,10 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
 
         # Close base body
         self.xml_parts.append('    </body>')
+
+        # Add AstroMesh system as separate body (if enabled)
+        if self.include_astromesh:
+            self._add_astromesh_system()
 
         # Close worldbody
         self.xml_parts.append('  </worldbody>')
@@ -632,6 +641,170 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                 # Close the body (this happens after children are added)
                 self.xml_parts.append(f'{indent}</body>')
 
+    def _add_astromesh_system(self):
+        """Add AstroMesh umbrella system as separate body in world."""
+        # Import umbrella builder configuration
+        from ..models.astromesh_config import AstroMeshConfig, UmbrellaRibConfig
+        from ..models.umbrella_rib import UmbrellaRib
+        from ..utils.reflector_mesh import generate_mujoco_geom
+        
+        # Create AstroMesh configuration (same as demo 30)
+        rib_config = UmbrellaRibConfig(
+            link1_length=0.30,      # 30 cm
+            link2_length=0.30,      # 30 cm
+            link3_length=0.30,      # 30 cm
+            link_radius=0.015,      # 1.5 cm
+            link_mass=0.05,         # 50 g per link
+            hinge1_angle_range=(0.0, 1.5),  # [rad] (0° to 86°)
+            hinge2_angle_range=(0.0, 1.5),
+            hinge3_angle_range=(0.0, 1.5)
+        )
+        
+        self.astromesh_config = AstroMeshConfig(
+            # Reflector dimensions
+            reflector_major_axis=1.2,      # Long axis [m]
+            reflector_minor_axis=0.6,      # Short axis [m]
+            
+            # Umbrella ribs
+            ribs_count=6,
+            rib_config=rib_config,
+            
+            # Hub
+            hub_radius=0.06,               # Hub radius [m] (6 cm)
+            hub_mass=0.2,                  # Hub mass [kg]
+            
+            # Deployment timing
+            deployment_duration=13.0,      # [s]
+        )
+        
+        offset_z = self.astromesh_offset
+        config = self.astromesh_config
+        rib_config = config.rib_config
+        
+        # Add comment and create AstroMesh body
+        self.xml_parts.append(f'    <!-- AstroMesh Umbrella System (Z+{offset_z}m) -->')
+        self.xml_parts.append(f'    <body name="astromesh_hub" pos="0 0 {offset_z}">')
+        
+        # Hub geometry
+        self.xml_parts.append(f'      <geom name="astromesh_hub_geom" type="cylinder" '
+                             f'size="{config.hub_radius:.4f} {config.hub_radius:.4f}" '
+                             f'mass="{config.hub_mass:.4f}" '
+                             f'material="hub_material" rgba="0.8 0.7 0.6 1"/>')
+        
+        # Add 6 umbrella ribs
+        for i in range(config.ribs_count):
+            self._add_umbrella_rib(i, config, rib_config)
+        
+        self.xml_parts.append(f'    </body>')
+    
+    def _add_umbrella_rib(self, rib_idx: int, config: AstroMeshConfig, 
+                          rib_config: UmbrellaRibConfig):
+        """Add a single umbrella rib with 3 hinge-connected links.
+        
+        This method replicates the logic from umbrella_builder.py.
+        """
+        rib_name = f"rib_{rib_idx}"
+        
+        # Calculate radial angle for this rib (60° intervals for 6 ribs)
+        angle_offset = 2 * np.pi * rib_idx / config.ribs_count
+        
+        # Position at hub edge in world coordinates
+        start_pos_x = config.hub_radius * np.cos(angle_offset)
+        start_pos_y = config.hub_radius * np.sin(angle_offset)
+        
+        # Hinge configuration
+        hinge1_min, hinge1_max = rib_config.hinge1_angle_range
+        hinge2_min, hinge2_max = rib_config.hinge2_angle_range
+        hinge3_min, hinge3_max = rib_config.hinge3_angle_range
+        hinge_ref = 0.0  # Default ref from config
+        
+        # Quaternion for Link1: radial rotation + -90° around Y
+        half_angle = angle_offset / 2
+        qz_w = np.cos(half_angle)
+        qz_x = 0.0
+        qz_y = 0.0
+        qz_z = np.sin(half_angle)
+        
+        half_pi_2 = (-np.pi / 2) / 2
+        qy_w = np.cos(half_pi_2)
+        qy_x = 0.0
+        qy_y = np.sin(half_pi_2)
+        qy_z = 0.0
+        
+        # Combine quaternions
+        quat_w = qz_w * qy_w - qz_x * qy_x - qz_y * qy_y - qz_z * qy_z
+        quat_x = qz_w * qy_x + qz_x * qy_w + qz_y * qy_z - qz_z * qy_y
+        quat_y = qz_w * qy_y - qz_x * qy_z + qz_y * qy_w + qz_z * qy_x
+        quat_z = qz_w * qy_z + qz_x * qy_y - qz_y * qy_x + qz_z * qy_w
+        
+        # === Link1 ===
+        self.xml_parts.append(f'      <!-- Rib {rib_idx} ({angle_offset*180/np.pi:.0f}°) -->')
+        self.xml_parts.append(f'      <body name="{rib_name}_link1" '
+                             f'pos="{start_pos_x:.6f} {start_pos_y:.6f} 0.0" '
+                             f'quat="{quat_w:.6f} {quat_x:.6f} {quat_y:.6f} {quat_z:.6f}">')
+        
+        # Hinge1
+        self.xml_parts.append(f'        <joint name="{rib_name}_hinge1" type="hinge" axis="0 -1 0" '
+                             f'range="{hinge1_min:.4f} {hinge1_max:.4f}" '
+                             f'ref="{hinge_ref:.4f}" '
+                             f'stiffness="{10.0}" damping="{1.0}"/>')
+        
+        # Link1 geom
+        l1_half = rib_config.link1_length / 2
+        l1_radius = rib_config.link_radius
+        self.xml_parts.append(f'        <geom name="{rib_name}_link1_geom" type="box" '
+                             f'pos="{l1_half:.4f} 0 0" '
+                             f'size="{l1_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
+                             f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
+        
+        self.xml_parts.append(f'      </body>')
+        
+        # === Link2 ===
+        self.xml_parts.append(f'      <body name="{rib_name}_link2" '
+                             f'pos="{start_pos_x:.6f} {start_pos_y:.6f} 0.0" '
+                             f'quat="{quat_w:.6f} {quat_x:.6f} {quat_y:.6f} {quat_z:.6f}">')
+        
+        # Hinge2
+        self.xml_parts.append(f'        <joint name="{rib_name}_hinge2" type="hinge" axis="0 1 0" '
+                             f'range="{hinge2_min:.4f} {hinge2_max:.4f}" '
+                             f'ref="{hinge_ref:.4f}" '
+                             f'stiffness="{10.0}" damping="{1.0}"/>')
+        
+        # Link2 geom
+        l2_half = rib_config.link2_length / 2
+        self.xml_parts.append(f'        <geom name="{rib_name}_link2_geom" type="box" '
+                             f'pos="{l2_half:.4f} 0 0" '
+                             f'size="{l2_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
+                             f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
+        
+        self.xml_parts.append(f'      </body>')
+        
+        # === Link3 ===
+        self.xml_parts.append(f'      <body name="{rib_name}_link3" '
+                             f'pos="{start_pos_x:.6f} {start_pos_y:.6f} 0.0" '
+                             f'quat="{quat_w:.6f} {quat_x:.6f} {quat_y:.6f} {quat_z:.6f}">')
+        
+        # Hinge3
+        self.xml_parts.append(f'        <joint name="{rib_name}_hinge3" type="hinge" axis="0 -1 0" '
+                             f'range="{hinge3_min:.4f} {hinge3_max:.4f}" '
+                             f'ref="{hinge_ref:.4f}" '
+                             f'stiffness="{10.0}" damping="{1.0}"/>')
+        
+        # Link3 geom
+        l3_half = rib_config.link3_length / 2
+        self.xml_parts.append(f'        <geom name="{rib_name}_link3_geom" type="box" '
+                             f'pos="{l3_half:.4f} 0 0" '
+                             f'size="{l3_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
+                             f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
+        
+        # Anchor point
+        self.xml_parts.append(f'        <geom name="{rib_name}_anchor" type="sphere" '
+                             f'pos="{rib_config.link3_length:.4f} 0 0" '
+                             f'size="{0.02:.4f}" '
+                             f'material="hub_material" mass="0.01"/>')
+        
+        self.xml_parts.append(f'      </body>')
+
 
 class OrbitalRobotSimulator:
     """Coupled orbital-attitude-manipulator simulator."""
@@ -980,6 +1153,8 @@ class OrbitalRobotSimulator:
 
 def create_mujoco_model_from_satellite(
     satellite: SolarArraySatellite,
+    include_astromesh: bool = False,
+    astromesh_offset: float = 5.0,
     verbose: bool = False
 ):
     """
@@ -987,6 +1162,8 @@ def create_mujoco_model_from_satellite(
     
     Args:
         satellite: SolarArraySatellite instance
+        include_astromesh: Whether to include AstroMesh system
+        astromesh_offset: Z-axis offset for AstroMesh from satellite body [m]
         verbose: Print build progress
         
     Returns:
@@ -1003,12 +1180,14 @@ def create_mujoco_model_from_satellite(
         print(f"  Wings: {len([w for w in [satellite.left_wing, satellite.right_wing] if w is not None])}")
         if satellite.manipulator is not None:
             print(f"  Manipulator DOF: {satellite.manipulator.num_joints}")
+        if include_astromesh:
+            print(f"  AstroMesh: enabled (offset: {astromesh_offset}m)")
     
     # Convert to ModelParameters
     params = satellite.to_model_parameters()
 
     # Build MuJoCo model
-    builder = SolarArrayMuJoCoBuilder(params)
+    builder = SolarArrayMuJoCoBuilder(params, include_astromesh, astromesh_offset)
     model = builder.build()
     data = mujoco.MjData(model)
 
