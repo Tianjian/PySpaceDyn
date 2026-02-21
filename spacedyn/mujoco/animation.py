@@ -869,6 +869,15 @@ class MissionAnimator(MuJoCoAnimator):
                     self.current_phase = phase_idx
                     self.mission_phase = phase['name']
                     print(f"Entering phase: {phase['name']}")
+                    
+                    # Update phase name as subtitle in viewer
+                    if self.viewer is not None:
+                        self.viewer.set_texts(
+                            (mujoco.mjtFontScale.mjFONTSCALE_150,
+                             mujoco.mjtGridPos.mjGRID_TOPLEFT,
+                             f"Phase {phase_idx + 1}: {phase['name']}",
+                             f"Duration: {phase['duration']}s")
+                        )
                 
                 # Execute phase action
                 if phase['action'] is not None:
