@@ -235,7 +235,7 @@ def demo_mission_animation():
     model, data = create_mujoco_model_from_satellite(
         robot,
         include_astromesh=True,    # Enable AstroMesh
-        astromesh_offset=5.0,      # Z-axis offset: 5m
+        astromesh_offset=2.0,      # Z-axis offset: 2m
         verbose=True
     )
 
@@ -352,6 +352,24 @@ def demo_mission_animation():
             dof_idx = model.jnt_dofadr[j]
             model.dof_damping[dof_idx] = 5000.0  # Very high damping to lock joints
 
+        # Ensure AstroMesh is in stowed state (all hinge joints at max angle)
+        # For umbrella ribs with range (0.0, 1.5), max angle = 1.5 rad (stowed/folded)
+        for i in range(6):
+            if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
+                j1_min, j1_max = model.jnt_range[astromesh_hinge1_joints[i]]
+                data.qpos[qpos_idx] = j1_max  # Stowed state
+
+            if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
+                j2_min, j2_max = model.jnt_range[astromesh_hinge2_joints[i]]
+                data.qpos[qpos_idx] = j2_max  # Stowed state
+
+            if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
+                j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
+                data.qpos[qpos_idx] = j3_max  # Stowed state
+
         mujoco.mj_forward(model, data)
 
     def phase2_solar_deployment(data, t, i, n):
@@ -430,6 +448,23 @@ def demo_mission_animation():
             model.body_pos[arm_link_0_body_idx, 1] = 0.10
             model.body_pos[arm_link_0_body_idx, 2] = 0.20
 
+        # Keep AstroMesh in stowed state during solar deployment
+        for i in range(6):
+            if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
+                j1_min, j1_max = model.jnt_range[astromesh_hinge1_joints[i]]
+                data.qpos[qpos_idx] = j1_max  # Stowed state
+
+            if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
+                j2_min, j2_max = model.jnt_range[astromesh_hinge2_joints[i]]
+                data.qpos[qpos_idx] = j2_max  # Stowed state
+
+            if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
+                j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
+                data.qpos[qpos_idx] = j3_max  # Stowed state
+
         mujoco.mj_forward(model, data)
 
     def phase3_base_translation(data, t, i, n):
@@ -469,6 +504,23 @@ def demo_mission_animation():
             for j in wing_indices[side]:
                 dof_idx = model.jnt_dofadr[j]
                 model.dof_damping[dof_idx] = 5000.0  # Very high damping to lock joints
+
+        # Keep AstroMesh in stowed state during arm deployment
+        for i in range(6):
+            if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
+                j1_min, j1_max = model.jnt_range[astromesh_hinge1_joints[i]]
+                data.qpos[qpos_idx] = j1_max  # Stowed state
+
+            if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
+                j2_min, j2_max = model.jnt_range[astromesh_hinge2_joints[i]]
+                data.qpos[qpos_idx] = j2_max  # Stowed state
+
+            if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
+                j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
+                data.qpos[qpos_idx] = j3_max  # Stowed state
 
         mujoco.mj_forward(model, data)
 
@@ -522,6 +574,23 @@ def demo_mission_animation():
             if len(arm_joint_indices) > 0:
                 dof_idx = model.jnt_dofadr[arm_joint_indices[0]]
                 model.dof_damping[dof_idx] = 5000.0  # Lock first joint
+
+        # Keep AstroMesh in stowed state during first joint deployment
+        for i in range(6):
+            if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
+                j1_min, j1_max = model.jnt_range[astromesh_hinge1_joints[i]]
+                data.qpos[qpos_idx] = j1_max  # Stowed state
+
+            if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
+                j2_min, j2_max = model.jnt_range[astromesh_hinge2_joints[i]]
+                data.qpos[qpos_idx] = j2_max  # Stowed state
+
+            if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
+                j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
+                data.qpos[qpos_idx] = j3_max  # Stowed state
 
         mujoco.mj_forward(model, data)
 
@@ -578,6 +647,23 @@ def demo_mission_animation():
                 dof_idx = model.jnt_dofadr[j]
                 model.dof_damping[dof_idx] = 5000.0  # Very high damping to lock joints
 
+        # Keep AstroMesh in stowed state during arm deployment
+        for i in range(6):
+            if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
+                j1_min, j1_max = model.jnt_range[astromesh_hinge1_joints[i]]
+                data.qpos[qpos_idx] = j1_max  # Stowed state
+
+            if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
+                j2_min, j2_max = model.jnt_range[astromesh_hinge2_joints[i]]
+                data.qpos[qpos_idx] = j2_max  # Stowed state
+
+            if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
+                j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
+                data.qpos[qpos_idx] = j3_max  # Stowed state
+
         mujoco.mj_forward(model, data)
 
     def phase5_stabilization(data, t, i, n):
@@ -604,6 +690,23 @@ def demo_mission_animation():
             for j in wing_indices[side]:
                 dof_idx = model.jnt_dofadr[j]
                 model.dof_damping[dof_idx] = 5000.0  # Very high damping to lock joints
+
+        # Keep AstroMesh in stowed state during arm deployment
+        for i in range(6):
+            if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
+                j1_min, j1_max = model.jnt_range[astromesh_hinge1_joints[i]]
+                data.qpos[qpos_idx] = j1_max  # Stowed state
+
+            if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
+                j2_min, j2_max = model.jnt_range[astromesh_hinge2_joints[i]]
+                data.qpos[qpos_idx] = j2_max  # Stowed state
+
+            if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
+                j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
+                data.qpos[qpos_idx] = j3_max  # Stowed state
 
         mujoco.mj_forward(model, data)
 
@@ -632,16 +735,19 @@ def demo_mission_animation():
         # AstroMesh deployment: interpolate from max (stowed) to min (deployed)
         for i in range(6):
             if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
                 j1_min, j1_max = model.jnt_range[astromesh_hinge1_joints[i]]
-                data.qpos[astromesh_hinge1_joints[i]] = j1_max - phase_progress * (j1_max - j1_min)
+                data.qpos[qpos_idx] = j1_max - phase_progress * (j1_max - j1_min)
 
             if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
                 j2_min, j2_max = model.jnt_range[astromesh_hinge2_joints[i]]
-                data.qpos[astromesh_hinge2_joints[i]] = j2_max - phase_progress * (j2_max - j2_min)
+                data.qpos[qpos_idx] = j2_max - phase_progress * (j2_max - j2_min)
 
             if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
                 j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
-                data.qpos[astromesh_hinge3_joints[i]] = j3_max - phase_progress * (j3_max - j3_min)
+                data.qpos[qpos_idx] = j3_max - phase_progress * (j3_max - j3_min)
 
         mujoco.mj_forward(model, data)
 
@@ -665,16 +771,19 @@ def demo_mission_animation():
         # Keep AstroMesh in deployed state
         for i in range(6):
             if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
                 j1_min, _ = model.jnt_range[astromesh_hinge1_joints[i]]
-                data.qpos[astromesh_hinge1_joints[i]] = j1_min
+                data.qpos[qpos_idx] = j1_min
 
             if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
                 j2_min, _ = model.jnt_range[astromesh_hinge2_joints[i]]
-                data.qpos[astromesh_hinge2_joints[i]] = j2_min
+                data.qpos[qpos_idx] = j2_min
 
             if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
                 j3_min, _ = model.jnt_range[astromesh_hinge3_joints[i]]
-                data.qpos[astromesh_hinge3_joints[i]] = j3_min
+                data.qpos[qpos_idx] = j3_min
 
         mujoco.mj_forward(model, data)
 

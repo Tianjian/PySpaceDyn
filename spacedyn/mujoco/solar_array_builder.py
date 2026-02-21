@@ -16,14 +16,15 @@ from ..models.solar_array_satellite import (
     ManipulatorConfig,
     SolarArraySatellite
 )
+from ..models.astromesh_config import AstroMeshConfig, UmbrellaRibConfig
 from .builder import MujocoModelBuilder
 
 
 class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
     """Extended MuJoCo builder for satellites with solar arrays."""
     
-    def __init__(self, model_params, include_astromesh: bool = False, 
-                 astromesh_offset: float = 5.0):
+    def __init__(self, model_params, include_astromesh: bool = False,
+                 astromesh_offset: float = 2.0):
         """
         Initialize builder with solar array satellite model.
 
@@ -230,9 +231,50 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
             for i, angle in enumerate(folded_angles):
                 initial_qpos[f"arm_joint_{i}"] = angle
 
+        # Set initial joint positions for AstroMesh (stowed state)
+        if self.include_astromesh and hasattr(self, 'astromesh_config'):
+            # AstroMesh ribs start in stowed state (all hinges at max angle)
+            for rib_idx in range(self.astromesh_config.ribs_count):
+                # Use max angle from joint range for stowed state
+                hinge1_max = self.astromesh_config.hinge1_range[1]
+                hinge2_max = self.astromesh_config.hinge2_range[1]
+                hinge3_max = self.astromesh_config.hinge3_range[1]
+
+                initial_qpos[f"rib_{rib_idx}_hinge1"] = hinge1_max
+                initial_qpos[f"rib_{rib_idx}_hinge2"] = hinge2_max
+                initial_qpos[f"rib_{rib_idx}_hinge3"] = hinge3_max
+
         # Store for later use in setting initial positions
         self.initial_joint_positions = initial_qpos
-    
+
+    def build(self):
+        """
+        Build and compile the MuJoCo model with proper qpos0 for AstroMesh.
+
+        This method overrides the parent build() to set AstroMesh joint qpos0
+        to the maximum angle (stowed state), which ensures the ref value in the
+        saved XML matches the umbrella_builder behavior.
+
+        Returns:
+            Compiled MuJoCo MjModel instance
+        """
+        # Build XML and compile model using parent method
+        model = super().build()
+
+        # Set AstroMesh joints qpos0 to max angle (stowed state)
+        # This ensures that when MuJoCo saves the XML, it will set ref=j_max
+        # instead of the default ref value, matching umbrella_builder behavior
+        if self.include_astromesh:
+            for rib_idx in range(self.astromesh_config.ribs_count):
+                for hinge_num in [1, 2, 3]:
+                    joint_name = f"rib_{rib_idx}_hinge{hinge_num}"
+                    joint_idx = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, joint_name)
+                    if joint_idx >= 0:
+                        qpos_idx = model.jnt_qposadr[joint_idx]
+                        model.qpos0[qpos_idx] = model.jnt_range[joint_idx, 1]
+
+        return model
+
     def _add_solar_wing(self, wing_config: SolarWingConfig, index: int):
         """
         Add a single solar wing to the model.
@@ -479,6 +521,9 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         self.xml_parts.append('    <texture name="solar_cell" type="2d" builtin="checker" width="64" height="64" rgb1="0.2 0.2 0.2" rgb2="0.1 0.1 0.1" />')
         self.xml_parts.append('    <material name="solar_mat" texture="solar_cell" texrepeat="20 8" rgba="0.0 0.8 1.0 1" />')  # 亮蓝色 (left wing)
         self.xml_parts.append('    <material name="solar_mat_purple" texture="solar_cell" texrepeat="20 8" rgba="0.5 0.0 1.0 1" />')  # 紫色 (right wing)
+        # AstroMesh materials
+        self.xml_parts.append('    <material name="hub_material" rgba="0.8 0.7 0.6 1"/>')  # Hub (light brown)
+        self.xml_parts.append('    <material name="truss_material" rgba="0.9 0.9 0.9 1"/>')  # Truss ribs (light gray)
         self.xml_parts.append('  </asset>')
 
     def _add_defaults(self):
@@ -648,16 +693,16 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         from ..models.umbrella_rib import UmbrellaRib
         from ..utils.reflector_mesh import generate_mujoco_geom
         
-        # Create AstroMesh configuration (same as demo 30)
+        # Create AstroMesh configuration - use AstroMeshConfig parameters
+        # Only specify rib geometry in UmbrellaRibConfig
+        # Hinge ranges will come from AstroMeshConfig.hinge*_range
         rib_config = UmbrellaRibConfig(
-            link1_length=0.30,      # 30 cm
+            link1_length=0.30,      # 30 cm - Link geometry only
             link2_length=0.30,      # 30 cm
             link3_length=0.30,      # 30 cm
             link_radius=0.015,      # 1.5 cm
             link_mass=0.05,         # 50 g per link
-            hinge1_angle_range=(0.0, 1.5),  # [rad] (0° to 86°)
-            hinge2_angle_range=(0.0, 1.5),
-            hinge3_angle_range=(0.0, 1.5)
+            # Note: hinge ranges are controlled by AstroMeshConfig.hinge*_range
         )
         
         self.astromesh_config = AstroMeshConfig(
@@ -697,113 +742,161 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         
         self.xml_parts.append(f'    </body>')
     
-    def _add_umbrella_rib(self, rib_idx: int, config: AstroMeshConfig, 
+    def _add_umbrella_rib(self, rib_idx: int, config: AstroMeshConfig,
                           rib_config: UmbrellaRibConfig):
         """Add a single umbrella rib with 3 hinge-connected links.
-        
-        This method replicates the logic from umbrella_builder.py.
+
+        Creates a proper hierarchical structure: Hub -> Hinge1 -> Link1 -> Hinge2 -> Link2 -> Hinge3 -> Link3 -> Anchor
+
+        Each rib extends from the hub and consists of 3 hinge-connected links.
+        Ribs are positioned at different angles around the hub (e.g., 0°, 60°, 120°, ...).
+        Each body's local X axis points in the radial direction (using quaternion rotation).
+
+        Args:
+            rib_idx: Rib index (0 to n-1)
+            config: AstroMeshConfig instance
+            rib_config: UmbrellaRibConfig instance
         """
         rib_name = f"rib_{rib_idx}"
-        
+
         # Calculate radial angle for this rib (60° intervals for 6 ribs)
         angle_offset = 2 * np.pi * rib_idx / config.ribs_count
-        
+
         # Position at hub edge in world coordinates
         start_pos_x = config.hub_radius * np.cos(angle_offset)
         start_pos_y = config.hub_radius * np.sin(angle_offset)
-        
-        # Hinge configuration
-        hinge1_min, hinge1_max = rib_config.hinge1_angle_range
-        hinge2_min, hinge2_max = rib_config.hinge2_angle_range
-        hinge3_min, hinge3_max = rib_config.hinge3_angle_range
-        hinge_ref = 0.0  # Default ref from config
-        
-        # Quaternion for Link1: radial rotation + -90° around Y
+
+        # All hinges use -Y axis for downward folding (except hinge2 which uses +Y)
+        # Use hinge ranges from AstroMeshConfig (same as demo 30)
+        hinge1_min, hinge1_max = config.hinge1_range  # (1.3, 3.0)
+        hinge2_min, hinge2_max = config.hinge2_range  # (3.6, 6.5)
+        hinge3_min, hinge3_max = config.hinge3_range  # (3.2, 6.5)
+        hinge_ref = config.hinge_ref  # 1.5 rad
+
+        # Quaternion for Link1:
+        # 1. Rotation around Z axis to point radially outward in XY plane
+        # 2. Additional rotation around Y axis to make X axis point upward (aligned with hub +Z)
+        #
+        # Initial orientation before hinge rotation:
+        # - Link1 X axis: points upward (aligned with hub +Z)
+        # - Link1 Y axis: tangential direction (in XY plane)
+        # - Link1 Z axis: radial inward (opposite to rib direction)
+
+        # First rotation: around Z axis to orient radially
         half_angle = angle_offset / 2
         qz_w = np.cos(half_angle)
         qz_x = 0.0
         qz_y = 0.0
         qz_z = np.sin(half_angle)
-        
+
+        # Second rotation: around Y axis by -90 degrees (-π/2)
+        # This rotates X axis from horizontal to vertical (upward, +Z direction)
         half_pi_2 = (-np.pi / 2) / 2
         qy_w = np.cos(half_pi_2)
         qy_x = 0.0
         qy_y = np.sin(half_pi_2)
         qy_z = 0.0
-        
-        # Combine quaternions
+
+        # Combine quaternions: q = qz * qy
+        # Quaternion multiplication: (w1,x1,y1,z1) * (w2,x2,y2,z2)
         quat_w = qz_w * qy_w - qz_x * qy_x - qz_y * qy_y - qz_z * qy_z
         quat_x = qz_w * qy_x + qz_x * qy_w + qz_y * qy_z - qz_z * qy_y
         quat_y = qz_w * qy_y - qz_x * qy_z + qz_y * qy_w + qz_z * qy_x
         quat_z = qz_w * qy_z + qz_x * qy_y - qz_y * qy_x + qz_z * qy_w
-        
-        # === Link1 ===
-        self.xml_parts.append(f'      <!-- Rib {rib_idx} ({angle_offset*180/np.pi:.0f}°) -->')
+
+        # === Link1 (proximal, connected to hub via hinge1) ===
+        # Link1 body is positioned at hub edge, oriented radially outward
         self.xml_parts.append(f'      <body name="{rib_name}_link1" '
                              f'pos="{start_pos_x:.6f} {start_pos_y:.6f} 0.0" '
                              f'quat="{quat_w:.6f} {quat_x:.6f} {quat_y:.6f} {quat_z:.6f}">')
-        
-        # Hinge1
+
+        # === Hinge1: Joint connecting Hub to Link1 ===
+        # This joint is defined INSIDE Link1 body (MuJoCo standard syntax)
+        # It represents the rotational constraint between Hub (parent) and Link1 (child)
+        # Axis is -Y in Link1's local frame (tangential direction)
+        self.xml_parts.append(f'        <!-- Hinge1: Hub -> Link1 connection (defined in Link1 body per MuJoCo syntax) -->')
         self.xml_parts.append(f'        <joint name="{rib_name}_hinge1" type="hinge" axis="0 -1 0" '
                              f'range="{hinge1_min:.4f} {hinge1_max:.4f}" '
                              f'ref="{hinge_ref:.4f}" '
-                             f'stiffness="{10.0}" damping="{1.0}"/>')
-        
-        # Link1 geom
+                             f'stiffness="10.0" damping="1.0"/>')
+
+        # Link1 geom: box along X axis (radial direction in body frame)
         l1_half = rib_config.link1_length / 2
         l1_radius = rib_config.link_radius
+        # Position in body's local frame: centered along X axis
         self.xml_parts.append(f'        <geom name="{rib_name}_link1_geom" type="box" '
                              f'pos="{l1_half:.4f} 0 0" '
                              f'size="{l1_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
                              f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
-        
-        self.xml_parts.append(f'      </body>')
-        
-        # === Link2 ===
-        self.xml_parts.append(f'      <body name="{rib_name}_link2" '
-                             f'pos="{start_pos_x:.6f} {start_pos_y:.6f} 0.0" '
-                             f'quat="{quat_w:.6f} {quat_x:.6f} {quat_y:.6f} {quat_z:.6f}">')
-        
-        # Hinge2
-        self.xml_parts.append(f'        <joint name="{rib_name}_hinge2" type="hinge" axis="0 1 0" '
+
+        # === Link2 (middle, connected to Link1 via hinge2) ===
+        # Position at end of link1 in body's local frame
+        # Add quaternion: 180 degree rotation around Y axis to flip X axis
+        # This makes Link2's X axis point downward (opposite to Hub +Z) in stowed state
+        qy_pi_w = np.cos(np.pi / 2)  # cos(π/2) = 0
+        qy_pi_x = 0.0
+        qy_pi_y = np.sin(np.pi / 2)  # sin(π/2) = 1
+        qy_pi_z = 0.0
+        self.xml_parts.append(f'        <body name="{rib_name}_link2" '
+                             f'pos="{rib_config.link1_length:.4f} 0 0" '
+                             f'quat="{qy_pi_w:.6f} {qy_pi_x:.6f} {qy_pi_y:.6f} {qy_pi_z:.6f}">')
+
+        # === Hinge2: Joint connecting Link1 to Link2 ===
+        # This joint is defined INSIDE Link2 body (MuJoCo standard syntax)
+        # It represents: rotational constraint between Link1 (parent) and Link2 (child)
+        # Axis is +Y in Link2's local frame - positive rotation direction (opposite to hinge1 and hinge3)
+        self.xml_parts.append(f'          <!-- Hinge2: Link1 -> Link2 connection (defined in Link2 body per MuJoCo syntax) -->')
+        self.xml_parts.append(f'          <joint name="{rib_name}_hinge2" type="hinge" axis="0 1 0" '
                              f'range="{hinge2_min:.4f} {hinge2_max:.4f}" '
                              f'ref="{hinge_ref:.4f}" '
-                             f'stiffness="{10.0}" damping="{1.0}"/>')
-        
+                             f'stiffness="10.0" damping="1.0"/>')
+
         # Link2 geom
         l2_half = rib_config.link2_length / 2
-        self.xml_parts.append(f'        <geom name="{rib_name}_link2_geom" type="box" '
+        self.xml_parts.append(f'          <geom name="{rib_name}_link2_geom" type="box" '
                              f'pos="{l2_half:.4f} 0 0" '
                              f'size="{l2_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
                              f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
-        
-        self.xml_parts.append(f'      </body>')
-        
-        # === Link3 ===
-        self.xml_parts.append(f'      <body name="{rib_name}_link3" '
-                             f'pos="{start_pos_x:.6f} {start_pos_y:.6f} 0.0" '
-                             f'quat="{quat_w:.6f} {quat_x:.6f} {quat_y:.6f} {quat_z:.6f}">')
-        
-        # Hinge3
-        self.xml_parts.append(f'        <joint name="{rib_name}_hinge3" type="hinge" axis="0 -1 0" '
+
+        # === Link3 (distal, connected to Link2 via Hinge3) ===
+        # Add quaternion: 180 degree rotation around Y axis to flip X axis upward
+        # This makes Link3's X axis point upward (aligned with Hub +Z) in stowed state
+        qy_pi_w = np.cos(np.pi / 2)  # cos(π/2) = 0
+        qy_pi_x = 0.0
+        qy_pi_y = np.sin(np.pi / 2)  # sin(π/2) = 1
+        qy_pi_z = 0.0
+        self.xml_parts.append(f'          <body name="{rib_name}_link3" '
+                             f'pos="{rib_config.link2_length:.4f} 0 0" '
+                             f'quat="{qy_pi_w:.6f} {qy_pi_x:.6f} {qy_pi_y:.6f} {qy_pi_z:.6f}">')
+
+        # === Hinge3: Joint connecting Link2 to Link3 ===
+        # This joint is defined INSIDE Link3 body (MuJoCo standard syntax)
+        # It represents the rotational constraint between Link2 (parent) and Link3 (child)
+        # Axis is -Y in Link3's local frame - negative rotation direction (same as hinge1)
+        self.xml_parts.append(f'            <!-- Hinge3: Link2 -> Link3 connection (defined in Link3 body per MuJoCo syntax) -->')
+        self.xml_parts.append(f'            <joint name="{rib_name}_hinge3" type="hinge" axis="0 -1 0" '
                              f'range="{hinge3_min:.4f} {hinge3_max:.4f}" '
                              f'ref="{hinge_ref:.4f}" '
-                             f'stiffness="{10.0}" damping="{1.0}"/>')
-        
+                             f'stiffness="10.0" damping="1.0"/>')
+
         # Link3 geom
         l3_half = rib_config.link3_length / 2
-        self.xml_parts.append(f'        <geom name="{rib_name}_link3_geom" type="box" '
+        self.xml_parts.append(f'            <geom name="{rib_name}_link3_geom" type="box" '
                              f'pos="{l3_half:.4f} 0 0" '
                              f'size="{l3_half:.4f} {l1_radius:.4f} {l1_radius:.4f}" '
                              f'material="truss_material" mass="{rib_config.link_mass:.4f}"/>')
-        
-        # Anchor point
-        self.xml_parts.append(f'        <geom name="{rib_name}_anchor" type="sphere" '
+
+        # Anchor point (sphere geom at the end of Link3)
+        # This is a fixed attachment point for the reflector mesh, not a joint
+        self.xml_parts.append(f'            <geom name="{rib_name}_anchor" type="sphere" '
                              f'pos="{rib_config.link3_length:.4f} 0 0" '
                              f'size="{0.02:.4f}" '
                              f'material="hub_material" mass="0.01"/>')
-        
-        self.xml_parts.append(f'      </body>')
+
+        # Close all bodies (proper nesting: link3 inside link2 inside link1)
+        self.xml_parts.append(f'          </body>')  # link3
+        self.xml_parts.append(f'        </body>')  # link2
+        self.xml_parts.append(f'      </body>')  # link1
 
 
 class OrbitalRobotSimulator:
