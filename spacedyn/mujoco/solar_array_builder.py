@@ -443,6 +443,15 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                 f'mass="{panel_mass}" material="solar_mat" rgba="{rgba}" />'
             )
 
+            # Add local coordinate axes for debugging (using geom elements for visibility)
+            # NOTE: Solar panel axes disabled - uncomment if needed for debugging
+            # # X axis (red) - extends along local X
+            # self.xml_parts.append(f'{indent}  <geom name="{panel_name}_axis_x" type="box" size="0.1 0.008 0.008" pos="0.05 0 0" rgba="1 0 0 1" contype="0" conaffinity="0"/>')
+            # # Y axis (green) - extends along local Y
+            # self.xml_parts.append(f'{indent}  <geom name="{panel_name}_axis_y" type="box" size="0.008 0.1 0.008" pos="0 0.05 0" rgba="0 1 0 1" contype="0" conaffinity="0"/>')
+            # # Z axis (blue) - extends along local Z
+            # self.xml_parts.append(f'{indent}  <geom name="{panel_name}_axis_z" type="box" size="0.008 0.008 0.1" pos="0 0 0.05" rgba="0 0 1 1" contype="0" conaffinity="0"/>')
+
         # Close all panel bodies in reverse order
         for panel_idx in range(wing_config.num_panels - 1, -1, -1):
             indent = '        ' + '  ' * panel_idx
@@ -605,6 +614,14 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                     f'pos="0 0 {link_length/2.0}" '
                     f'mass="{link_mass}" material="link_mat" rgba="{rgba}"/>'
                 )
+
+                # Add local coordinate axes for arm link
+                # X axis (red)
+                self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_axis_x" type="box" size="0.08 0.005 0.005" pos="0.04 0 0" rgba="1 0 0 1" contype="0" conaffinity="0"/>')
+                # Y axis (green)
+                self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_axis_y" type="box" size="0.005 0.08 0.005" pos="0 0.04 0" rgba="0 1 0 1" contype="0" conaffinity="0"/>')
+                # Z axis (blue)
+                self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_axis_z" type="box" size="0.005 0.005 0.08" pos="0 0 0.04" rgba="0 0 1 1" contype="0" conaffinity="0"/>')
 
                 # Recursively add next link as child of this link
                 # This creates the chain structure
