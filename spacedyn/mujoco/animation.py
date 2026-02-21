@@ -800,7 +800,7 @@ class MissionAnimator(MuJoCoAnimator):
             record: Whether to record
         """
         super().__init__(model, data, fps, record)
-        self.current_phase = 0
+        self.current_phase = -1  # Initialize to -1 to trigger phase 1 subtitle
         self.phases = []
         self.phase_start_times = []
     
@@ -873,7 +873,7 @@ class MissionAnimator(MuJoCoAnimator):
                     # Update phase name as subtitle in viewer
                     if self.viewer is not None:
                         self.viewer.set_texts(
-                            (mujoco.mjtFontScale.mjFONTSCALE_150,
+                            (mujoco.mjtFontScale.mjFONTSCALE_300,
                              mujoco.mjtGridPos.mjGRID_TOPLEFT,
                              f"Phase {phase_idx + 1}: {phase['name']}",
                              f"Duration: {phase['duration']}s")
