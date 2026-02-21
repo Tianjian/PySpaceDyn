@@ -974,7 +974,7 @@ def demo_mission_animation():
     animator.add_phase("Other Joints Deployment", 15.0, phase4_arm_deployment)     # 70-85s: Other joints deploy sequentially
     animator.add_phase("AstroMesh Movement", 5.0, phase5_5_astromesh_movement)      # 85-90s: AstroMesh moves: (0,0,-0.2)→(0,0,1.5988)→(-0.4780,0.8914,1.5988)
     animator.add_phase("AstroMesh Deployment", 20.0, phase6_astromesh_deployment) # 90-110s: AstroMesh umbrella ribs deploy at [-0.4780, 0.8914, 1.5988]
-    animator.add_phase("Final Stabilization", 5.0, phase7_final_stabilization)      # 110-115s: All systems in deployed state
+    animator.add_phase("Final Stabilization", 15.0, phase7_final_stabilization)      # 110-125s: All systems in deployed state
 
     # Launch viewer
     if not animator.launch_viewer():

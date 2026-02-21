@@ -675,13 +675,6 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                     f'mass="{link_mass}" material="link_mat" rgba="{rgba}"/>'
                 )
 
-                # Add local coordinate axes for arm link
-                # X axis (red)
-                self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_axis_x" type="box" size="0.08 0.005 0.005" pos="0.04 0 0" rgba="1 0 0 1" contype="0" conaffinity="0"/>')
-                # Y axis (green)
-                self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_axis_y" type="box" size="0.005 0.08 0.005" pos="0 0.04 0" rgba="0 1 0 1" contype="0" conaffinity="0"/>')
-                # Z axis (blue)
-                self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_axis_z" type="box" size="0.005 0.005 0.08" pos="0 0 0.04" rgba="0 0 1 1" contype="0" conaffinity="0"/>')
 
                 # Recursively add next link as child of this link
                 # This creates the chain structure
@@ -699,6 +692,15 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                         f'size="{anchor_radius}" '
                         f'material="hub_material" mass="0.05"/>'
                     )
+
+                    # Add local coordinate axes for anchor ball
+                    # Anchor ball is at (0, 0, link_length), axes extend from this point
+                    # X axis (red) - extends in +X direction
+                    self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_anchor_axis_x" type="box" size="0.08 0.005 0.005" pos="0.04 0 {link_length}" rgba="1 0 0 1" contype="0" conaffinity="0"/>')
+                    # Y axis (green) - extends in +Y direction
+                    self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_anchor_axis_y" type="box" size="0.005 0.08 0.005" pos="0 0.04 {link_length}" rgba="0 1 0 1" contype="0" conaffinity="0"/>')
+                    # Z axis (blue) - extends in +Z direction
+                    self.xml_parts.append(f'{indent}  <geom name="arm_link_{link_idx}_anchor_axis_z" type="box" size="0.005 0.005 0.08" pos="0 0 {link_length + 0.04}" rgba="0 0 1 1" contype="0" conaffinity="0"/>')
 
                 # Close the body (this happens after children are added)
                 self.xml_parts.append(f'{indent}</body>')
