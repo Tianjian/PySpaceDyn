@@ -872,9 +872,12 @@ class MissionAnimator(MuJoCoAnimator):
                     
                     # Update phase name as subtitle in viewer
                     if self.viewer is not None:
+                        # Use mjFONTSCALE_200 (200% scale) for larger readable text
+                        font_val = int(mujoco.mjtFontScale.mjFONTSCALE_200)
+                        pos_val = int(mujoco.mjtGridPos.mjGRID_TOPLEFT)
                         self.viewer.set_texts(
-                            (mujoco.mjtFontScale.mjFONTSCALE_300,
-                             mujoco.mjtGridPos.mjGRID_TOPLEFT,
+                            (font_val,
+                             pos_val,
                              f"Phase {phase_idx + 1}: {phase['name']}",
                              f"Duration: {phase['duration']}s")
                         )
