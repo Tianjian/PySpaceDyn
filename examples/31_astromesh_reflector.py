@@ -18,15 +18,15 @@ def create_default_config():
         link1_length=0.30,
         link2_length=0.30,
         link3_length=0.30,
-        link_radius=0.015,
-        link_mass=0.05,
+        # link_radius uses AstroMeshConfig default (0.0025m = 0.25cm)
+        # link_mass uses AstroMeshConfig default (0.1kg)
     )
 
     config = AstroMeshConfig(
         ribs_count=6,
         rib_config=rib_config,
-        hub_radius=0.06,
-        hub_mass=0.2,
+        # hub_radius uses default from AstroMeshConfig (0.02m = 2cm)
+        # hub_mass uses default from AstroMeshConfig (0.2kg)
         # mesh_rgba will use default golden color from AstroMeshConfig
     )
 

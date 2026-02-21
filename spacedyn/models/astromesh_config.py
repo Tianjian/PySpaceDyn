@@ -102,7 +102,7 @@ class AstroMeshConfig:
     end_effector_mass: float = 0.3  # [kg]
 
     # Central hub
-    hub_radius: float = 0.04  # [m] 4cm
+    hub_radius: float = 0.02  # [m] 2cm (halved from 4cm)
     hub_mass: float = 0.2  # [kg]
 
     # Deployment timing
@@ -234,7 +234,7 @@ class UmbrellaRibConfig:
     hinge3_angle_range: Tuple[float, float] = (0.0, 2.5)  # [0°, 143°]
 
     # Link properties
-    link_radius: float = 0.005  # 0.5cm
+    link_radius: float = 0.0025  # 0.25cm (halved from 0.5cm)
     link_mass: float = 0.1  # [kg] per link
 
     def __post_init__(self):

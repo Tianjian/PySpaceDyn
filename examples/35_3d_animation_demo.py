@@ -299,6 +299,20 @@ def demo_mission_animation():
     print(f"Found {len(astromesh_hinge2_joints)} AstroMesh hinge2 joints")
     print(f"Found {len(astromesh_hinge3_joints)} AstroMesh hinge3 joints")
 
+    # Get AstroMesh hub freejoint qposadr for movement
+    astromesh_hub_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'astromesh_hub')
+    astromesh_freejoint_idx = -1
+    astromesh_qposadr = -1
+    if astromesh_hub_body_id >= 0:
+        astromesh_freejoint_idx = model.body_jntadr[astromesh_hub_body_id]
+        if astromesh_freejoint_idx >= 0:
+            astromesh_qposadr = model.jnt_qposadr[astromesh_freejoint_idx]
+            print(f"\nAstroMesh hub freejoint: idx={astromesh_freejoint_idx}, qposadr={astromesh_qposadr}")
+        else:
+            print("\nWarning: AstroMesh hub has no freejoint")
+    else:
+        print("\nWarning: AstroMesh hub body not found")
+
     # Create mission animator
     animator = MissionAnimator(model, data, fps=30)
 
@@ -315,6 +329,12 @@ def demo_mission_animation():
         # Keep base fixed at origin
         data.qpos[0:3] = initial_base_pos
         data.qpos[3:7] = initial_base_quat
+
+        # Lock AstroMesh freejoint with high damping before Phase 5.5
+        if astromesh_freejoint_idx >= 0:
+            for dof_idx in range(model.jnt_dofadr[astromesh_freejoint_idx],
+                             model.jnt_dofadr[astromesh_freejoint_idx] + 6):
+                model.dof_damping[dof_idx] = 5000.0  # Very high damping
 
         # Set arm base position to initial: (-0.05, 0.10, +0.20)
         # Note: We need to modify the model's body position
@@ -369,6 +389,11 @@ def demo_mission_animation():
                 qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
                 j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
                 data.qpos[qpos_idx] = j3_max  # Stowed state
+
+        # Lock AstroMesh freejoint at initial position (Z=-0.2m) before Phase 5.5
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [0, 0, -0.2]
+            data.qpos[astromesh_qposadr+3:astromesh_qposadr+7] = [1, 0, 0, 0]  # Quaternion (no rotation)
 
         mujoco.mj_forward(model, data)
 
@@ -465,6 +490,11 @@ def demo_mission_animation():
                 j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
                 data.qpos[qpos_idx] = j3_max  # Stowed state
 
+        # Lock AstroMesh freejoint at initial position (Z=-0.2m) before Phase 5.5
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [0, 0, -0.2]
+            data.qpos[astromesh_qposadr+3:astromesh_qposadr+7] = [1, 0, 0, 0]  # Quaternion (no rotation)
+
         mujoco.mj_forward(model, data)
 
     def phase3_base_translation(data, t, i, n):
@@ -521,6 +551,11 @@ def demo_mission_animation():
                 qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
                 j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
                 data.qpos[qpos_idx] = j3_max  # Stowed state
+
+        # Lock AstroMesh freejoint at initial position (Z=-0.2m) before Phase 5.5
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [0, 0, -0.2]
+            data.qpos[astromesh_qposadr+3:astromesh_qposadr+7] = [1, 0, 0, 0]  # Quaternion (no rotation)
 
         mujoco.mj_forward(model, data)
 
@@ -591,6 +626,11 @@ def demo_mission_animation():
                 qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
                 j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
                 data.qpos[qpos_idx] = j3_max  # Stowed state
+
+        # Lock AstroMesh freejoint at initial position (Z=-0.2m) before Phase 5.5
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [0, 0, -0.2]
+            data.qpos[astromesh_qposadr+3:astromesh_qposadr+7] = [1, 0, 0, 0]  # Quaternion (no rotation)
 
         mujoco.mj_forward(model, data)
 
@@ -664,6 +704,11 @@ def demo_mission_animation():
                 j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
                 data.qpos[qpos_idx] = j3_max  # Stowed state
 
+        # Lock AstroMesh freejoint at initial position (Z=-0.2m) before Phase 5.5
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [0, 0, -0.2]
+            data.qpos[astromesh_qposadr+3:astromesh_qposadr+7] = [1, 0, 0, 0]  # Quaternion (no rotation)
+
         mujoco.mj_forward(model, data)
 
     def phase5_stabilization(data, t, i, n):
@@ -691,7 +736,7 @@ def demo_mission_animation():
                 dof_idx = model.jnt_dofadr[j]
                 model.dof_damping[dof_idx] = 5000.0  # Very high damping to lock joints
 
-        # Keep AstroMesh in stowed state during arm deployment
+        # Keep AstroMesh in stowed state at -0.2m during arm deployment
         for i in range(6):
             if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
                 qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
@@ -708,10 +753,111 @@ def demo_mission_animation():
                 j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
                 data.qpos[qpos_idx] = j3_max  # Stowed state
 
+        # Keep AstroMesh at -0.2m (initial position)
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [0, 0, -0.2]
+            data.qpos[astromesh_qposadr+3:astromesh_qposadr+7] = [1, 0, 0, 0]  # Quaternion (no rotation)
+
+        mujoco.mj_forward(model, data)
+
+    def phase5_5_astromesh_movement(data, t, i, n):
+        """Phase 5.5: AstroMesh Movement - move from Z=-0.2m to Z=1.5988m, then translate to [-0.4780, 0.8914, 1.5988]."""
+        # Unlock AstroMesh freejoint for movement
+        if astromesh_freejoint_idx >= 0:
+            for dof_idx in range(model.jnt_dofadr[astromesh_freejoint_idx],
+                             model.jnt_dofadr[astromesh_freejoint_idx] + 6):
+                model.dof_damping[dof_idx] = 1.0  # Normal damping for movement
+
+        # Reset velocities to prevent instability at phase transitions
+        data.qvel[:] = 0.0
+        data.qpos[0:3] = initial_base_pos
+        data.qpos[3:7] = initial_base_quat
+
+        # Phase 5.5: 85 to 90 seconds (5 seconds duration)
+        phase_start = 85.0
+        phase_duration = 5.0
+        phase_progress = np.clip((t - phase_start) / phase_duration, 0, 1)
+
+        # Split into two sub-phases
+        # Sub-phase 1 (0-50%): Z movement from -0.2m to 1.5988m
+        # Sub-phase 2 (50-100%): XY translation to [-0.4780, 0.8914, 1.5988]
+
+        if phase_progress <= 0.5:
+            # Sub-phase 1: Z-axis movement
+            z_progress = phase_progress / 0.5  # Normalize to [0, 1]
+            smooth_progress = z_progress * z_progress * (3 - 2 * z_progress)
+
+            # Interpolate Z position: -0.2m → 1.5988m
+            z_start = -0.2
+            z_end = 1.5988
+            z_current = z_start + smooth_progress * (z_end - z_start)
+
+            # X and Y stay at origin
+            x_current = 0.0
+            y_current = 0.0
+        else:
+            # Sub-phase 2: XY translation (Z stays at 1.5988m)
+            xy_progress = (phase_progress - 0.5) / 0.5  # Normalize to [0, 1]
+            smooth_progress = xy_progress * xy_progress * (3 - 2 * xy_progress)
+
+            # Start position: [0, 0, 1.5988]
+            # End position: [-0.4780, 0.8914, 1.5988]
+            x_start = 0.0
+            x_end = -0.4780
+            y_start = 0.0
+            y_end = 0.8914
+
+            x_current = x_start + smooth_progress * (x_end - x_start)
+            y_current = y_start + smooth_progress * (y_end - y_start)
+            z_current = 1.5988  # Z stays constant
+
+        # Update AstroMesh position
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [x_current, y_current, z_current]
+
+        # Keep solar wings locked in deployed state
+        for side in ['left', 'right']:
+            for j in wing_indices[side]:
+                dof_idx = model.jnt_dofadr[j]
+                model.dof_damping[dof_idx] = 5000.0
+
+        # Keep arm in deployed state
+        for qpos_idx in arm_qpos_indices:
+            data.qpos[qpos_idx] = 0.0
+
+        # Keep AstroMesh ribs in stowed state during movement
+        for i in range(6):
+            if i < len(astromesh_hinge1_joints) and astromesh_hinge1_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge1_joints[i]]
+                j1_min, j1_max = model.jnt_range[astromesh_hinge1_joints[i]]
+                data.qpos[qpos_idx] = j1_max  # Stowed state
+
+            if i < len(astromesh_hinge2_joints) and astromesh_hinge2_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge2_joints[i]]
+                j2_min, j2_max = model.jnt_range[astromesh_hinge2_joints[i]]
+                data.qpos[qpos_idx] = j2_max  # Stowed state
+
+            if i < len(astromesh_hinge3_joints) and astromesh_hinge3_joints[i] >= 0:
+                qpos_idx = model.jnt_qposadr[astromesh_hinge3_joints[i]]
+                j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
+                data.qpos[qpos_idx] = j3_max  # Stowed state
+
+        # Keep base at final position: (-0.05, 0.15, +0.20)
+        if arm_link_0_body_idx >= 0:
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = 0.15
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20
+
         mujoco.mj_forward(model, data)
 
     def phase6_astromesh_deployment(data, t, i, n):
-        """Phase 6: AstroMesh deployment - unfold umbrella ribs."""
+        """Phase 6: AstroMesh deployment - unfold umbrella ribs at [-0.4780, 0.8914, 1.5988]."""
+        # Lock AstroMesh freejoint at final position during deployment
+        if astromesh_freejoint_idx >= 0:
+            for dof_idx in range(model.jnt_dofadr[astromesh_freejoint_idx],
+                             model.jnt_dofadr[astromesh_freejoint_idx] + 6):
+                model.dof_damping[dof_idx] = 5000.0  # Very high damping to lock position
+
         # Reset velocities to prevent instability
         data.qvel[:] = 0.0
         data.qpos[0:3] = initial_base_pos
@@ -721,6 +867,10 @@ def demo_mission_animation():
         phase_start = 90.0
         phase_duration = 20.0
         phase_progress = np.clip((t - phase_start) / phase_duration, 0, 1)
+
+        # Ensure AstroMesh is at final position [-0.4780, 0.8914, 1.5988] during deployment
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [-0.4780, 0.8914, 1.5988]
 
         # Keep solar wings locked in deployed state
         for side in ['left', 'right']:
@@ -749,6 +899,12 @@ def demo_mission_animation():
                 j3_min, j3_max = model.jnt_range[astromesh_hinge3_joints[i]]
                 data.qpos[qpos_idx] = j3_max - phase_progress * (j3_max - j3_min)
 
+        # Keep base at final position: (-0.05, 0.15, +0.20)
+        if arm_link_0_body_idx >= 0:
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = 0.15
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20
+
         mujoco.mj_forward(model, data)
 
     def phase7_final_stabilization(data, t, i, n):
@@ -757,6 +913,10 @@ def demo_mission_animation():
         data.qvel[:] = 0.0
         data.qpos[0:3] = initial_base_pos
         data.qpos[3:7] = initial_base_quat
+
+        # Keep AstroMesh at final position [-0.4780, 0.8914, 1.5988] in deployed state
+        if astromesh_qposadr >= 0:
+            data.qpos[astromesh_qposadr:astromesh_qposadr+3] = [-0.4780, 0.8914, 1.5988]
 
         # Keep solar wings locked in deployed state
         for side in ['left', 'right']:
@@ -785,16 +945,23 @@ def demo_mission_animation():
                 j3_min, _ = model.jnt_range[astromesh_hinge3_joints[i]]
                 data.qpos[qpos_idx] = j3_min
 
+        # Keep base at final position: (-0.05, 0.15, +0.20)
+        if arm_link_0_body_idx >= 0:
+            model.body_pos[arm_link_0_body_idx, 0] = -0.05
+            model.body_pos[arm_link_0_body_idx, 1] = 0.15
+            model.body_pos[arm_link_0_body_idx, 2] = 0.20
+
         mujoco.mj_forward(model, data)
 
     # Add phases with adjusted timing
-    animator.add_phase("Initialization", 10.0, phase1_initialization)          # 0-10s: Initial setup
-    animator.add_phase("Solar Deployment", 50.0, phase2_solar_deployment)     # 10-60s: Solar wings deploy (far-end-first)
-    animator.add_phase("Arm Base Translation", 5.0, phase3_base_translation)   # 60-65s: Base moves from (-0.05, 0.10, +0.20) to (-0.05, 0.15, +0.20)
-    animator.add_phase("First Joint Deployment", 5.0, phase3_first_joint)   # 65-70s: First joint rotates 180°, then locks
-    animator.add_phase("Other Joints Deployment", 15.0, phase4_arm_deployment) # 70-85s: Other joints deploy sequentially
-    animator.add_phase("AstroMesh Deployment", 20.0, phase6_astromesh_deployment)  # 90-110s: AstroMesh umbrella ribs deploy
-    animator.add_phase("Final Stabilization", 5.0, phase7_final_stabilization)    # 110-115s: All systems in deployed state
+    animator.add_phase("Initialization", 10.0, phase1_initialization)               # 0-10s: Initial setup
+    animator.add_phase("Solar Deployment", 50.0, phase2_solar_deployment)           # 10-60s: Solar wings deploy (far-end-first)
+    animator.add_phase("Arm Base Translation", 5.0, phase3_base_translation)       # 60-65s: Base moves from (-0.05, 0.10, +0.20) to (-0.05, 0.15, +0.20)
+    animator.add_phase("First Joint Deployment", 5.0, phase3_first_joint)           # 65-70s: First joint rotates 180°, then locks
+    animator.add_phase("Other Joints Deployment", 15.0, phase4_arm_deployment)     # 70-85s: Other joints deploy sequentially
+    animator.add_phase("AstroMesh Movement", 5.0, phase5_5_astromesh_movement)      # 85-90s: AstroMesh moves: (0,0,-0.2)→(0,0,1.5988)→(-0.4780,0.8914,1.5988)
+    animator.add_phase("AstroMesh Deployment", 20.0, phase6_astromesh_deployment) # 90-110s: AstroMesh umbrella ribs deploy at [-0.4780, 0.8914, 1.5988]
+    animator.add_phase("Final Stabilization", 5.0, phase7_final_stabilization)      # 110-115s: All systems in deployed state
 
     # Launch viewer
     if not animator.launch_viewer():

@@ -137,6 +137,9 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         """Build complete MuJoCo XML string."""
         self.xml_parts = []
 
+        # Initialize empty list for reflector mesh assets
+        self._reflector_mesh_assets = []
+
         # XML header
         self._add_header()
 
@@ -146,17 +149,17 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         # Options
         self._add_options()
 
-        # Assets (materials, textures)
-        self._add_assets()
-
         # Default settings
         self._add_defaults()
 
         # Camera settings (for better viewing distance)
         self._add_visual()
 
-        # World body
+        # World body (this will collect reflector mesh assets)
         self._add_world()
+
+        # Assets (materials, textures) - add after world to include reflector mesh assets
+        self._add_assets()
 
         # Actuator (for wing deployment)
         self._add_actuators()
@@ -510,9 +513,6 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
     
     def _add_assets(self):
         """Add materials and textures for solar arrays."""
-        # We need to add to the existing <asset> section
-        # Since parent closes </asset>, we need to modify the approach
-        # Override entirely
         self.xml_parts.append('  <asset>')
         self.xml_parts.append('    <material name="body_mat" rgba="1.0 0.84 0.0 1"/>')  # 金黄色
         self.xml_parts.append('    <material name="link_mat" rgba="0.6 0.6 0.6 1"/>')
@@ -524,6 +524,12 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         # AstroMesh materials
         self.xml_parts.append('    <material name="hub_material" rgba="0.8 0.7 0.6 1"/>')  # Hub (light brown)
         self.xml_parts.append('    <material name="truss_material" rgba="0.9 0.9 0.9 1"/>')  # Truss ribs (light gray)
+
+        # Add reflector mesh assets (if any were collected during _add_astromesh_system)
+        if hasattr(self, '_reflector_mesh_assets') and self._reflector_mesh_assets:
+            for mesh_xml in self._reflector_mesh_assets:
+                self.xml_parts.append(mesh_xml)
+
         self.xml_parts.append('  </asset>')
 
     def _add_defaults(self):
@@ -682,6 +688,17 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                 next_link_idx = link_idx + 1
                 if next_link_idx < self.model_params.num_links:
                     self._add_manipulator_chain(next_link_idx, depth + 1)
+                else:
+                    # This is the last link (end effector), add anchor ball at the end
+                    # Anchor ball is positioned at the end of the link (at link_length)
+                    # Use same material as AstroMesh hub for consistency
+                    anchor_radius = 0.02  # 2cm radius
+                    self.xml_parts.append(
+                        f'{indent}  <geom name="arm_link_{link_idx}_anchor" type="sphere" '
+                        f'pos="0 0 {link_length}" '
+                        f'size="{anchor_radius}" '
+                        f'material="hub_material" mass="0.05"/>'
+                    )
 
                 # Close the body (this happens after children are added)
                 self.xml_parts.append(f'{indent}</body>')
@@ -692,55 +709,154 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         from ..models.astromesh_config import AstroMeshConfig, UmbrellaRibConfig
         from ..models.umbrella_rib import UmbrellaRib
         from ..utils.reflector_mesh import generate_mujoco_geom
-        
-        # Create AstroMesh configuration - use AstroMeshConfig parameters
-        # Only specify rib geometry in UmbrellaRibConfig
-        # Hinge ranges will come from AstroMeshConfig.hinge*_range
+        from ..utils.reflector_mesh import (
+            create_reflector_mesh_from_anchors,
+            generate_mujoco_mesh_asset
+        )
+
+        # Create AstroMesh configuration - use AstroMeshConfig default values
+        # Only specify link lengths in UmbrellaRibConfig
+        # Other parameters (link_radius, hub_radius) will use AstroMeshConfig defaults
         rib_config = UmbrellaRibConfig(
             link1_length=0.30,      # 30 cm - Link geometry only
             link2_length=0.30,      # 30 cm
             link3_length=0.30,      # 30 cm
-            link_radius=0.015,      # 1.5 cm
-            link_mass=0.05,         # 50 g per link
+            # link_radius uses AstroMeshConfig default (0.0025m = 0.25cm)
+            # link_mass uses AstroMeshConfig default (0.1kg)
             # Note: hinge ranges are controlled by AstroMeshConfig.hinge*_range
         )
-        
+
         self.astromesh_config = AstroMeshConfig(
             # Reflector dimensions
             reflector_major_axis=1.2,      # Long axis [m]
             reflector_minor_axis=0.6,      # Short axis [m]
-            
+
             # Umbrella ribs
             ribs_count=6,
             rib_config=rib_config,
-            
-            # Hub
-            hub_radius=0.06,               # Hub radius [m] (6 cm)
-            hub_mass=0.2,                  # Hub mass [kg]
-            
+
+            # Hub - use default from AstroMeshConfig (0.02m = 2cm)
+            # hub_radius=0.02 (default), hub_mass=0.2 (default)
+
             # Deployment timing
             deployment_duration=13.0,      # [s]
         )
-        
+
         offset_z = self.astromesh_offset
         config = self.astromesh_config
         rib_config = config.rib_config
-        
+
         # Add comment and create AstroMesh body
-        self.xml_parts.append(f'    <!-- AstroMesh Umbrella System (Z+{offset_z}m) -->')
-        self.xml_parts.append(f'    <body name="astromesh_hub" pos="0 0 {offset_z}">')
-        
+        self.xml_parts.append(f'    <!-- AstroMesh Umbrella System (initial at Z-0.2m) -->')
+        self.xml_parts.append(f'    <body name="astromesh_hub" pos="0 0 -0.2">')
+
+        # Add freejoint for independent movement
+        self.xml_parts.append(f'      <freejoint/>')
+
         # Hub geometry
         self.xml_parts.append(f'      <geom name="astromesh_hub_geom" type="cylinder" '
                              f'size="{config.hub_radius:.4f} {config.hub_radius:.4f}" '
                              f'mass="{config.hub_mass:.4f}" '
                              f'material="hub_material" rgba="0.8 0.7 0.6 1"/>')
-        
+
         # Add 6 umbrella ribs
         for i in range(config.ribs_count):
             self._add_umbrella_rib(i, config, rib_config)
-        
+
+        # Add reflector mesh (visual-only, attached to astromesh_hub body)
+        # The reflector will be initially invisible (alpha=0) and shown in Phase 7
+        self._add_reflector_mesh_to_astromesh_hub(config, rib_config)
+
         self.xml_parts.append(f'    </body>')
+
+    def _add_reflector_mesh_to_astromesh_hub(self, config: AstroMeshConfig,
+                                             rib_config: UmbrellaRibConfig):
+        """Add reflector mesh asset and geom to AstroMesh hub body.
+
+        The reflector is positioned at the hub's -Z axis and will be
+        visible-only (contype=0, conaffinity=0). Initially transparent
+        (alpha=0) and will be shown during Phase 7.
+
+        Args:
+            config: AstroMeshConfig instance
+            rib_config: UmbrellaRibConfig instance
+        """
+        # Import for mesh generation
+        from ..utils.reflector_mesh import ReflectorMeshGenerator
+
+        # Use reflector parameters from configuration directly
+        # Generate parabolic surface using config parameters
+        # Parabolic: z = curvature * (r / radius)^2 + adjusted_center_z
+        reflector_radius = config.reflector_radius
+        curvature = config.reflector_curvature
+        adjusted_center_z = config.reflector_adjusted_center_z
+
+        # Generate mesh using parabolic formula directly (no fitting needed)
+        # Create vertices manually using the parabolic equation
+        radial_segments = config.reflector_radial_segments
+        angular_segments = config.reflector_angular_segments
+
+        # Generate polar grid
+        radii = np.linspace(0, reflector_radius, radial_segments)
+        angles = np.linspace(0, 2 * np.pi, angular_segments, endpoint=False)
+
+        # Generate vertices
+        vertices = []
+        for r in radii:
+            for theta in angles:
+                x = r * np.cos(theta)
+                y = r * np.sin(theta)
+                # Parabolic: z = curvature * (r / radius)^2 + adjusted_center_z
+                z = curvature * (r / reflector_radius)**2 + adjusted_center_z
+                vertices.append([x, y, z])
+
+        vertices = np.array(vertices)
+
+        # Generate faces (triangular mesh)
+        faces = []
+        for i in range(radial_segments - 1):
+            for j in range(angular_segments):
+                # Current ring vertices
+                v0 = i * angular_segments + j
+                v1 = v0 + 1 if j < angular_segments - 1 else i * angular_segments
+                # Next ring vertices
+                v2 = (i + 1) * angular_segments + j
+                v3 = v2 + 1 if j < angular_segments - 1 else (i + 1) * angular_segments
+                # Two triangles per quad
+                faces.append([v0, v2, v1])
+                faces.append([v1, v2, v3])
+
+        faces = np.array(faces, dtype=np.int32)
+
+        # Generate mesh asset XML (only the mesh part, without <asset> tags)
+        # Flatten vertices
+        v_flat = vertices.flatten()
+        v_str = ' '.join(f'{v:.6f}' for v in v_flat)
+
+        # Flatten faces (convert to 0-based)
+        f_flat = faces.flatten()
+        f_str = ' '.join(f'{int(f)}' for f in f_flat)
+
+        # Store only the mesh tag for adding to <asset> section later
+        mesh_xml = f'        <mesh name="reflector_mesh"\n' \
+                   f'              vertex="{v_str}"\n' \
+                   f'              face="{f_str}"/>'
+
+        if not hasattr(self, '_reflector_mesh_assets'):
+            self._reflector_mesh_assets = []
+        self._reflector_mesh_assets.append(mesh_xml)
+
+        # Add reflector geom (visual-only, visible from start)
+        # The geom is attached to the astromesh_hub body, so it will follow hub movement
+        # The reflector is positioned at hub's -Z axis and will be visible from the beginning
+        geom_xml = f'      <geom name="reflector_geom"\n' \
+                   f'            type="mesh"\n' \
+                   f'            mesh="reflector_mesh"\n' \
+                   f'            contype="0"\n' \
+                   f'            conaffinity="0"\n' \
+                   f'            rgba="1.0 0.84 0.0 0.3"/>'
+
+        self.xml_parts.append(geom_xml)
     
     def _add_umbrella_rib(self, rib_idx: int, config: AstroMeshConfig,
                           rib_config: UmbrellaRibConfig):

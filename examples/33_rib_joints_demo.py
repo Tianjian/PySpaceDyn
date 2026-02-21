@@ -41,13 +41,15 @@ def main():
         link1_length=0.3,
         link2_length=0.3,
         link3_length=0.3,
+        # link_radius uses default (0.0025m = 0.25cm)
+        # link_mass uses default (0.1kg)
     )
 
     config = AstroMeshConfig(
         rib_config=rib_config,
         ribs_count=6,
-        hub_radius=0.06,
-        hub_mass=0.2,
+        # hub_radius uses default (0.02m = 2cm)
+        # hub_mass uses default (0.2kg)
 
         # Enable rib-end 2 DOF joints
         rib_joint_enabled=True,

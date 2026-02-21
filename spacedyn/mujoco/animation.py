@@ -952,3 +952,186 @@ def create_spacecraft_animator(
         return base_animator
 
 
+class AstroMeshAnimator(MuJoCoAnimator):
+    """
+    Animator for AstroMesh umbrella system with move and deploy animations.
+    """
+
+    def __init__(
+        self,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        fps: int = 30,
+        record: bool = False,
+        record_path: Optional[str] = None
+    ):
+        """
+        Initialize AstroMesh animator.
+
+        Args:
+            model: MuJoCo model
+            data: MuJoCo data
+            fps: Frames per second
+            record: Whether to record video
+            record_path: Path to save video
+        """
+        super().__init__(model, data, fps, record, record_path)
+        # Collect AstroMesh joint indices
+        self.astromesh_joint_indices = []
+        self._collect_astromesh_joints()
+        # Find AstroMesh hub freejoint
+        self.astromesh_freejoint_idx = None
+        self.astromesh_qposadr = None
+        self._collect_astromesh_freejoint()
+
+    def _collect_astromesh_joints(self):
+        """Collect all AstroMesh rib hinge joint indices."""
+        for i in range(self.model.njnt):
+            joint_name = self.model.names[self.model.name_jntadr[i]:].split(b'\x00')[0].decode('utf-8')
+            # Match patterns: rib_0_hinge1, rib_1_hinge2, rib_5_hinge3, etc.
+            if 'rib_' in joint_name.lower() and 'hinge' in joint_name.lower():
+                self.astromesh_joint_indices.append(i)
+
+        print(f"Found {len(self.astromesh_joint_indices)} AstroMesh hinge joints")
+
+    def _collect_astromesh_freejoint(self):
+        """Find AstroMesh hub freejoint index."""
+        hub_body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, 'astromesh_hub')
+        if hub_body_id >= 0:
+            self.astromesh_freejoint_idx = self.model.body_jntadr[hub_body_id]
+            if self.astromesh_freejoint_idx >= 0:
+                self.astromesh_qposadr = self.model.jnt_qposadr[self.astromesh_freejoint_idx]
+                print(f"Found AstroMesh freejoint: idx={self.astromesh_freejoint_idx}, qposadr={self.astromesh_qposadr}")
+
+    def set_astromesh_deployment(self, progress: float):
+        """
+        Set AstroMesh deployment progress.
+
+        Args:
+            progress: Deployment progress [0.0 = stowed, 1.0 = deployed]
+        """
+        for joint_idx in self.astromesh_joint_indices:
+            min_angle, max_angle = self.model.jnt_range[joint_idx]
+            qpos_idx = self.model.jnt_qposadr[joint_idx]
+            # Interpolate from max (stowed) to min (deployed)
+            self.data.qpos[qpos_idx] = max_angle - progress * (max_angle - min_angle)
+
+        # Update forward kinematics
+        mujoco.mj_forward(self.model, self.data)
+
+    def set_astromesh_position(self, z_pos: float):
+        """
+        Set AstroMesh Z position (freejoint position).
+
+        Args:
+            z_pos: Z position [m]
+        """
+        # AstroMesh hub has freejoint, use its qposadr
+        if self.astromesh_qposadr is not None:
+            self.data.qpos[self.astromesh_qposadr:self.astromesh_qposadr+3] = [0, 0, z_pos]
+        else:
+            print("Warning: AstroMesh freejoint not found, cannot set position")
+
+        # Update forward kinematics
+        mujoco.mj_forward(self.model, self.data)
+
+    def animate_move_and_deploy(
+        self,
+        start_z: float = -0.2,
+        end_z: float = 1.0,
+        move_duration: float = 5.0,
+        deploy_duration: float = 10.0
+    ):
+        """
+        Animate AstroMesh movement and deployment in two phases.
+
+        Phase 1: Move from start_z to end_z
+        Phase 2: Deploy ribs at end_z position
+
+        Args:
+            start_z: Starting Z position [m]
+            end_z: Target Z position [m]
+            move_duration: Movement duration [s]
+            deploy_duration: Deployment duration [s]
+        """
+        if not self.viewer:
+            print("Viewer not available. Cannot animate.")
+            return
+
+        print("\n" + "="*60)
+        print("AstroMesh Move and Deploy Animation")
+        print("="*60)
+
+        # Phase 1: Movement
+        print(f"\nPhase 1: Moving AstroMesh from Z={start_z}m to Z={end_z}m ({move_duration}s)")
+        print("-" * 60)
+
+        move_frames = int(move_duration * self.fps)
+        for frame in range(move_frames):
+            progress = frame / move_frames
+            # Use smoothstep easing for smooth movement
+            ease = progress * progress * (3 - 2 * progress)
+            z_pos = start_z + ease * (end_z - start_z)
+
+            self.set_astromesh_position(z_pos)
+            self.render_frame()
+
+        print(f"Movement complete. AstroMesh now at Z={end_z}m")
+
+        # Phase 2: Deployment
+        print(f"\nPhase 2: Deploying AstroMesh at Z={end_z}m ({deploy_duration}s)")
+        print("-" * 60)
+
+        deploy_frames = int(deploy_duration * self.fps)
+        for frame in range(deploy_frames):
+            progress = frame / deploy_frames
+            # Use smoothstep easing for smooth deployment
+            ease = progress * progress * (3 - 2 * progress)
+            self.set_astromesh_deployment(ease)
+            self.render_frame()
+
+        print(f"Deployment complete. AstroMesh fully deployed.")
+        print("="*60)
+
+    def animate_deploy_only(self, duration: float = 10.0):
+        """
+        Animate AstroMesh deployment only (no movement).
+
+        Args:
+            duration: Deployment duration [s]
+        """
+        if not self.viewer:
+            print("Viewer not available. Cannot animate.")
+            return
+
+        print(f"\nDeploying AstroMesh ({duration}s)...")
+        print("-" * 60)
+
+        deploy_frames = int(duration * self.fps)
+        for frame in range(deploy_frames):
+            progress = frame / deploy_frames
+            ease = progress * progress * (3 - 2 * progress)
+            self.set_astromesh_deployment(ease)
+            self.render_frame()
+
+        print(f"Deployment complete.")
+
+
+def create_astromesh_animator(
+    model: mujoco.MjModel,
+    data: mujoco.MjData,
+    fps: int = 30
+) -> AstroMeshAnimator:
+    """
+    Convenience function to create AstroMesh animator.
+
+    Args:
+        model: MuJoCo model
+        data: MuJoCo data
+        fps: Frames per second
+
+    Returns:
+        AstroMeshAnimator instance
+    """
+    return AstroMeshAnimator(model, data, fps)
+
