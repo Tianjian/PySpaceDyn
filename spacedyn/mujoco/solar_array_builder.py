@@ -846,15 +846,16 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
             self._reflector_mesh_assets = []
         self._reflector_mesh_assets.append(mesh_xml)
 
-        # Add reflector geom (visual-only, visible from start)
+        # Add reflector geom (visual-only, initially fully transparent)
         # The geom is attached to the astromesh_hub body, so it will follow hub movement
-        # The reflector is positioned at hub's -Z axis and will be visible from the beginning
+        # The reflector is positioned at hub's -Z axis
+        # Initially fully transparent (alpha=0.0), will become semi-transparent in Phase 7
         geom_xml = f'      <geom name="reflector_geom"\n' \
                    f'            type="mesh"\n' \
                    f'            mesh="reflector_mesh"\n' \
                    f'            contype="0"\n' \
                    f'            conaffinity="0"\n' \
-                   f'            rgba="1.0 0.84 0.0 0.3"/>'
+                   f'            rgba="1.0 0.84 0.0 0.0"/>'
 
         self.xml_parts.append(geom_xml)
     

@@ -299,6 +299,15 @@ def demo_mission_animation():
     print(f"Found {len(astromesh_hinge2_joints)} AstroMesh hinge2 joints")
     print(f"Found {len(astromesh_hinge3_joints)} AstroMesh hinge3 joints")
 
+    # Get reflector geom index for transparency control
+    reflector_geom_idx = -1
+    for i in range(model.ngeom):
+        geom_name = model.names[model.name_geomadr[i]:].split(b'\x00')[0].decode('utf-8')
+        if geom_name == 'reflector_geom':
+            reflector_geom_idx = i
+            print(f"\nFound reflector geom: idx={i}")
+            break
+
     # Get AstroMesh hub freejoint qposadr for movement
     astromesh_hub_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, 'astromesh_hub')
     astromesh_freejoint_idx = -1
@@ -913,6 +922,10 @@ def demo_mission_animation():
         data.qvel[:] = 0.0
         data.qpos[0:3] = initial_base_pos
         data.qpos[3:7] = initial_base_quat
+
+        # Show reflector mesh by setting semi-transparency (alpha=0.3)
+        if reflector_geom_idx >= 0:
+            model.geom_rgba[reflector_geom_idx] = [1.0, 0.84, 0.0, 0.3]  # Gold color, 30% opacity
 
         # Keep AstroMesh at final position [-0.4780, 0.8914, 1.5988] in deployed state
         if astromesh_qposadr >= 0:
