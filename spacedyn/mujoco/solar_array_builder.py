@@ -813,6 +813,7 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
         vertices = np.array(vertices)
 
         # Generate faces (triangular mesh)
+        # Create double-sided triangles to ensure visibility from both sides
         faces = []
         for i in range(radial_segments - 1):
             for j in range(angular_segments):
@@ -822,9 +823,12 @@ class SolarArrayMuJoCoBuilder(MujocoModelBuilder):
                 # Next ring vertices
                 v2 = (i + 1) * angular_segments + j
                 v3 = v2 + 1 if j < angular_segments - 1 else (i + 1) * angular_segments
-                # Two triangles per quad
+                # Two triangles per quad (front-facing)
                 faces.append([v0, v2, v1])
                 faces.append([v1, v2, v3])
+                # Two triangles per quad (back-facing - reversed winding order)
+                faces.append([v0, v1, v2])
+                faces.append([v1, v3, v2])
 
         faces = np.array(faces, dtype=np.int32)
 
